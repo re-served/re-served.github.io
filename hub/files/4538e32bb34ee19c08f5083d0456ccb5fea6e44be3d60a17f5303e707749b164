@@ -1,0 +1,67 @@
+{
+  "id": "uakinobest",
+  "name": "UAKino",
+  "version": "1.0.1",
+  "author": "RE-SERVED",
+  "description": "uakino.best — фільми та серіали з українським озвученням. Пошук за назвою на сайті, плеєр ashdi з озвученнями плейлиста сайту; сезони, які сайт тримає окремими сторінками, зібрані в один серіал; стрими через проксі сервера.",
+  "entry": "index.js",
+  "content_types": [
+    "movie",
+    "serial"
+  ],
+  "quality": "FHD",
+  "languages": [
+    "uk"
+  ],
+  "ukrainian": true,
+  "tags": [
+    "ukrainian"
+  ],
+  "core": {
+    "api": 1,
+    "points": [
+      "source"
+    ],
+    "permissions": [
+      "http:uakino.best",
+      "http:ashdi.vip",
+      "http:*.ashdi.vip",
+      "http:sniplyo.online",
+      "http:creavio.online",
+      "http:zetvideo.net",
+      "http:*.zetvideo.net",
+      "http:moonanime.art",
+      "http:*.moonanime.art",
+      "http:hdvbua.pro",
+      "http:*.hdvbua.pro",
+      "http:tortuga.tw",
+      "http:*.tortuga.tw",
+      "cache",
+      "proxy"
+    ],
+    "license": "LicenseRef-RE-SERVED-first-party AND Apache-2.0",
+    "nav_keys": [
+      "news",
+      "s",
+      "t",
+      "e"
+    ],
+    "replaces": [
+      "uakino"
+    ],
+    "i18n": {
+      "uk": {
+        "name": "UAKino",
+        "description": "uakino.best — фільми та серіали з українським озвученням. Пошук за назвою на сайті, плеєр ashdi з озвученнями плейлиста сайту; сезони, які сайт тримає окремими сторінками, зібрані в один серіал; стрими через проксі сервера."
+      },
+      "en": {
+        "name": "UAKino",
+        "description": "uakino.best — films and series with Ukrainian dubs. A title search on the site, the ashdi player with the voices of the site's playlist; the seasons the site keeps as separate pages come together as one series; streams go through the server proxy."
+      },
+      "ru": {
+        "name": "UAKino",
+        "description": "uakino.best — фильмы и сериалы с украинской озвучкой. Поиск по названию на сайте, плеер ashdi с озвучками плейлиста сайта; сезоны, которые сайт держит отдельными страницами, собраны в один сериал; стримы через прокси сервера."
+      }
+    }
+  }
+}

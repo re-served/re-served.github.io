@@ -1,0 +1,301 @@
+// Based on lampame/lampac-ukraine LME.Unimay (Apache-2.0) and the owner's adaptation of it; modified, see NOTICE.
+// Unimay (api.unimay.media) — Ukrainian anime dubs by the Unimay release group: films and series.
+// The catalogue is a few dozen releases, so it is read once (cached 6 h) and the card is matched against it
+// here (ukrainian, english and romaji names, year +-1, film or series) instead of through the site's title
+// search, which misses titles and answers films to series queries.
+// Flow: catalogue → match → /release?code= → film: one variant per playlist entry; series: a release is one
+// season (its title says "2", "II", "2 сезон"), its playlist the episodes. A stream is the entry's HLS master.
+// Changes from upstream: no update check, statistics or remote switch; the release found is checked against the
+// card's IMDb id when both have one (the site fills it for some releases only); streams must lie on the site's
+// own hosts.
+
+var API = 'https://api.unimay.media/v1';
+var STREAM_HOST = /^https:\/\/(?:api|cdn)\.unimay\.media\//;
+var VOICE = 'Unimay', LANG = 'uk';
+var FILM = 'Фільм';                       // the type of a one-piece release; every other type is a series
+var TTL_CATALOG = 21600, TTL_PARTIAL = 300, TTL_RELEASE = 1800, TTL_MISS = 60;
+var PAGE_SIZE = 30, MAX_PAGES = 8, MAX_LISTED = 12, MAX_ENTRIES = 500;
+
+function setting(inv, key) {
+  var c = inv.config || {};
+  return c[key] === undefined || c[key] === null ? false : c[key];
+}
+function modID() { return (typeof manifest !== 'undefined' && manifest && manifest.id) || 'unimaymedia'; }
+function param(inv, key) { var v = inv.query[key]; return v === undefined || v === null ? '' : String(v).trim(); }
+function paramInt(inv, key, dflt) { var n = parseInt(param(inv, key), 10); return isNaN(n) ? dflt : n; }
+
+// A title as it is compared: lower case, ё as е, apostrophes dropped, every other run of punctuation one space.
+function fold(s) {
+  return String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/['’ʼ`]/g, '')
+    .replace(/[\s\-_:;,.!?"«»()\[\]{}\/\\|&+*#@~^%$=<>　-〿＀-／]+/g, ' ').replace(/^ | $/g, '');
+}
+// A catalogue name: the whole, and the part before each colon ("X II: subtitle" names season II before its subtitle;
+// "Re:Zero II: subtitle" has the heads "re" and "re zero ii").
+function nameOf(s) {
+  var parts = String(s || '').split(':'), heads = [];
+  for (var i = 1; i < parts.length; i++) heads.push(fold(parts.slice(0, i).join(':')));
+  return { full: fold(s), heads: heads };
+}
+function wantedTitles(inv) {
+  var out = [];
+  [param(inv, 'title'), param(inv, 'original_title')].forEach(function (t) {
+    t = fold(t);
+    if (t && out.indexOf(t) < 0) out.push(t);
+  });
+  return out;
+}
+
+// ttl is seconds, or a function of the made value.
+// Stored as JSON text: the module cache is shared by parallel requests, and an object read from it is live.
+// fresh: a kept false (a page that did not come) is made again, and a false made is not kept.
+function remember(key, ttl, make, fresh) {
+  var hit = cache.get(key), v;
+  if (typeof hit === 'string' && hit.charAt(0) === '~') {
+    try { v = JSON.parse(hit.slice(1)); } catch (e) { v = undefined; /* rebuilt below */ }
+    if (v !== undefined && !(fresh && v === false)) return v;
+  }
+  v = make();
+  if (v !== undefined && v !== null && !(fresh && v === false)) cache.set(key, '~' + JSON.stringify(v), typeof ttl === 'function' ? ttl(v) : ttl);
+  return v;
+}
+function fetchJSON(url) {
+  var res = http.get(url, { timeout: 10, headers: { 'Accept': 'application/json' } });
+  var body = res && res.ok ? res.text : '';
+  if (!body) return null;
+  try { return JSON.parse(body); } catch (e) { return null; }
+}
+
+// ---------- data ----------
+// A page that fails after the first keeps the pages already read; that catalogue is partial and lives briefly.
+function catalog() {
+  // the key names the kept shape (names with heads): the cache outlives an upgrade
+  var c = remember('catalog:v2', function (v) { return v.partial ? TTL_PARTIAL : TTL_CATALOG; }, function () {
+    var all = [], partial = false;
+    for (var page = 0; page < MAX_PAGES; page++) {
+      var d = fetchJSON(API + '/release/search?page=' + page + '&page_size=' + PAGE_SIZE + '&title=');
+      if (!d || !Array.isArray(d.content)) {
+        if (!page) return null;
+        partial = true;
+        break;
+      }
+      d.content.forEach(function (x) {
+        var n = x.names || {};
+        all.push({ code: String(x.code || ''), year: x.year || 0, film: x.type === FILM, ukr: n.ukr || '',
+          eng: n.eng || '', names: [nameOf(n.ukr), nameOf(n.eng), nameOf(n.romaji)] });
+      });
+      if (d.last !== false || !d.content.length) break;
+    }
+    return { items: all, partial: partial };
+  });
+  return c ? c.items : null;
+}
+function okCode(code) { return /^[a-z0-9][a-z0-9_-]{0,99}$/i.test(code); }
+function streamURL(u) { return typeof u === 'string' && STREAM_HOST.test(u) ? u : ''; }
+// A release page; false when it did not come, kept briefly so a card's walk does not ask it again at once. fresh (a
+// season link the module made): a failure is asked again, and not kept.
+function release(code, fresh) {
+  if (!okCode(code)) return null;
+  return remember('release:' + code, function (v) { return v ? TTL_RELEASE : TTL_MISS; }, function () {
+    var d = fetchJSON(API + '/release?code=' + util.urlencode(code));
+    if (!d || !d.code || !Array.isArray(d.playlist)) return false;
+    var n = d.names || {};
+    return {
+      code: String(d.code), film: d.type === FILM, imdb: String(d.imdbId || ''), name: n.ukr || n.eng || '',
+      entries: d.playlist.slice(0, MAX_ENTRIES).map(function (e) {
+        var h = e.hls || {}, q = h.qualities || {};
+        return { n: e.number || 0, title: String(e.title || ''), master: streamURL(h.master),
+          fhd: streamURL(q.fhd), hd: streamURL(q.hd), sd: streamURL(q.sd) };
+      }).filter(function (e) { return e.master || e.fhd || e.hd || e.sd; })
+    };
+  }, fresh);
+}
+
+// ---------- matching ----------
+// 3: a name is the wanted title; 2: the wanted title plus a season or part tail ("X 2", "X сезон 3", "X фільм").
+// A roman numeral is a season as the whole tail ("X II"), before or after «сезон» ("X II сезон", "X сезон II") or
+// before a colon ("X II: subtitle"), never as the first word of another title ("Hunter x Hunter").
+var ROMAN = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10 };
+var ROMAN_TAIL = /^(ii|iii|iv|v|vi|vii|viii|ix|x)(?:$| (?:сезон|season)(?: |$))/;
+// A tail without a number is a season only by a season word ("X фінальний сезон") or a numbered part ("X part 2", a
+// split cour's second half: the season after the numbered ones); a film, a part without a number, an arc or a final
+// ("X movie", "X part") is a release of the title but no season.
+var SEASON_WORD = /(?:^| )(?:сезон|season|cour|(?:частина|part) \d{1,2})(?: |$)/;
+var TAIL_WORD = /(?:^| )(?:частина|part|арка|arc|фінальний|final|фільм|film|movie)(?: |$)/;
+var NO_TAIL = -1, NO_SEASON = -2;
+// The season the name's tail after the wanted title names: its number, 0 for a season without one, NO_SEASON for a
+// tail that is no season, NO_TAIL when the name is no tail of it.
+function tailSeason(nm, w) {
+  var p = w + ' ', m;
+  for (var i = 0; i < nm.heads.length; i++) {
+    var h = nm.heads[i];
+    if (h.indexOf(p) === 0 && (m = /^(ii|iii|iv|v|vi|vii|viii|ix|x)$/.exec(h.slice(p.length)))) return ROMAN[m[1]];
+  }
+  if (nm.full.indexOf(p) !== 0) return -1;
+  var tail = nm.full.slice(p.length);
+  if ((m = /^(\d{1,2})(?: |$)/.exec(tail))) return parseInt(m[1], 10);
+  if ((m = ROMAN_TAIL.exec(tail))) return ROMAN[m[1]];
+  if ((m = /(?:^| )(?:сезон|season) (\d{1,2})(?: |$)/.exec(tail))) return parseInt(m[1], 10);
+  if ((m = /(?:^| )(?:сезон|season) (ii|iii|iv|v|vi|vii|viii|ix|x)(?: |$)/.exec(tail))) return ROMAN[m[1]];
+  return SEASON_WORD.test(tail) ? 0 : TAIL_WORD.test(tail) ? NO_SEASON : NO_TAIL;
+}
+function score(names, wants) {
+  var best = 0;
+  names.forEach(function (n) {
+    wants.forEach(function (w) {
+      if (!n.full) return;
+      if (n.full === w) best = 3;
+      else if (best < 2 && tailSeason(n, w) !== NO_TAIL) best = 2;
+    });
+  });
+  return best;
+}
+// The season a release is: the plain title is the first, a numbered tail names its own; 0 for a season without a
+// number, NO_SEASON for none.
+function seasonNumber(names, wants) {
+  var found = NO_SEASON;
+  for (var i = 0; i < names.length; i++) {
+    for (var j = 0; j < wants.length; j++) {
+      var n = names[i], w = wants[j];
+      if (!n.full) continue;
+      if (n.full === w) return 1;
+      var s = tailSeason(n, w);
+      if (s > 0) return s;
+      if (s === 0) found = 0;
+    }
+  }
+  return found;
+}
+// An exact title needs the card's year +-1; a title with a season tail may be a later season, never an earlier one.
+function yearFits(sc, releaseYear, cardYear) {
+  if (!cardYear || !releaseYear) return true;
+  return sc === 3 ? Math.abs(releaseYear - cardYear) <= 1 : releaseYear >= cardYear - 1;
+}
+// Another title with the same name carries another IMDb id; a release without one does not contradict the card. null
+// when the release page did not come: unknown, the release is left out of this answer, no verdict on the others.
+function sameTitle(c, imdb) {
+  if (!imdb) return true;
+  var rel = release(c.r.code);
+  return rel ? !rel.imdb || rel.imdb === imdb : null;
+}
+// The catalogue's releases that fit the card, best first; the IMDb check is the caller's.
+function candidates(inv) {
+  var wants = wantedTitles(inv), cat = catalog();
+  if (!wants.length || !cat) return [];
+  var year = paramInt(inv, 'year', 0), serial = paramInt(inv, 'serial', -1), out = [];
+  cat.forEach(function (r, idx) {
+    if ((serial === 1 && r.film) || (serial === 0 && !r.film)) return;
+    var sc = score(r.names, wants);
+    if (!sc || !yearFits(sc, r.year, year)) return;
+    var gap = year && r.year ? Math.abs(r.year - year) : 9;
+    out.push({ r: r, idx: idx, score: sc, season: seasonNumber(r.names, wants), rank: sc * 10 + (gap === 0 ? 5 : gap === 1 ? 2 : 0) });
+  });
+  out.sort(function (a, b) { return b.rank - a.rank || a.r.year - b.r.year; });
+  return out.slice(0, MAX_LISTED);
+}
+// The film: the first candidate that passes the IMDb check (each check may fetch a release page).
+function filmOf(inv, found) {
+  var imdb = param(inv, 'imdb_id');
+  for (var i = 0; i < found.length; i++) if (sameTitle(found[i], imdb) === true) return found[i];
+  return null;
+}
+// A series' releases: the IMDb check is the base entry's (the plain title); a season tail may carry its sequel's own
+// id. When every base entry that answered fails it, the tails are that other show's too; one whose page did not
+// come is left out. With no base entry that answered, each tail takes the check itself.
+function seriesOf(inv, found) {
+  var imdb = param(inv, 'imdb_id');
+  var verdict = found.map(function (c) { return c.score === 3 ? sameTitle(c, imdb) : true; });
+  var known = verdict.filter(function (v, i) { return found[i].score === 3 && v !== null; });
+  if (known.length && known.indexOf(true) < 0) return [];
+  if (!known.length) verdict = found.map(function (c, i) { return c.score === 3 ? verdict[i] : sameTitle(c, imdb); });
+  return found.filter(function (c, i) { return verdict[i] === true; });
+}
+
+// ---------- answers ----------
+function link(inv, extra) {
+  var base = { title: param(inv, 'title'), original_title: param(inv, 'original_title'), year: param(inv, 'year'),
+    imdb_id: param(inv, 'imdb_id'), serial: param(inv, 'serial') }, pairs = [], k;
+  for (k in extra) base[k] = extra[k];
+  for (k in base) if (base[k] !== '') pairs.push(k + '=' + util.urlencode(String(base[k])));
+  return inv.host + '/lite/' + modID() + '?' + pairs.join('&');
+}
+function shown(inv, rel) {
+  var t = param(inv, 'title') || rel.name, o = param(inv, 'original_title');
+  return o && fold(o) !== fold(t) ? t + ' / ' + o : t;
+}
+// An entry's stream is its master (all qualities, adaptive); without one, its separate renditions.
+function playRow(inv, e, extra) {
+  var row = { method: 'play', voice_name: VOICE }, k;
+  // With proxyStreams on, a stream the relay refuses ("") is dropped: the direct URL would go against the user's choice.
+  var relay = function (u) { return setting(inv, 'proxyStreams') ? proxy.url(u, modID()) : u; };
+  if (e.master) row.url = relay(e.master);
+  else {
+    var q = {};
+    [['1080p', e.fhd], ['720p', e.hd], ['480p', e.sd]].forEach(function (r) {
+      var u = r[1] ? relay(r[1]) : '';
+      if (u) q[r[0]] = u;
+    });
+    row.url = q['1080p'] || q['720p'] || q['480p'];
+    row.quality = q;
+  }
+  if (!row.url) return null;
+  for (k in extra) row[k] = extra[k];
+  return row;
+}
+function rows(list) { return list.filter(function (r) { return r; }); }
+function filmAnswer(inv, rel) {
+  var many = rel.entries.length > 1;
+  return { type: 'movie', data: rows(rel.entries.map(function (e) {
+    return playRow(inv, e, { name: many && e.title ? e.title : VOICE, title: shown(inv, rel) });
+  })) };
+}
+function episodesAnswer(inv, rel, season) {
+  var eps = rel.entries.filter(function (e) { return e.n > 0; }).sort(function (a, b) { return a.n - b.n; });
+  return { type: 'episode', data: rows(eps.map(function (e) {
+    var name = e.title ? e.n + '. ' + e.title : 'Серія ' + e.n;
+    return playRow(inv, e, { s: season, e: e.n, name: name, title: shown(inv, rel) + ' (' + name + ')' });
+  })) };
+}
+// A fresh answer for a series card is an episode list, for any other a movie list; never shared between calls.
+function empty(inv) { return { type: paramInt(inv, 'serial', -1) === 1 ? 'episode' : 'movie', data: [] }; }
+function render(inv, code, season, fresh) {
+  var rel = release(code, fresh);
+  if (!rel || !rel.entries.length) return empty(inv);
+  return rel.film ? filmAnswer(inv, rel) : episodesAnswer(inv, rel, season);
+}
+
+function answer(inv) {
+  if (inv.checksearch) return { rch: false };
+  var code = param(inv, 'code');
+  if (code) return render(inv, code, paramInt(inv, 's', 1), true);
+  var found = candidates(inv);
+  if (paramInt(inv, 'serial', -1) !== 1) {
+    var film = filmOf(inv, found);
+    return film ? render(inv, film.r.code, 1) : empty(inv);
+  }
+  found = seriesOf(inv, found);
+  // a series: every season is a release of its own, never answered with another season's
+  var bySeason = {}, numbers = [];
+  found.forEach(function (c) {
+    if (c.season > 0 && !bySeason[c.season]) { bySeason[c.season] = c; numbers.push(c.season); }
+  });
+  // A release that names a season without a number ("X фінальний сезон") follows the numbered ones (it is the first
+  // when it is alone), the older first, then in the site's order: dropping it would show the user nothing.
+  var next = numbers.length ? Math.max.apply(null, numbers) : 0;
+  found.filter(function (c) { return c.season === 0; }).sort(function (a, b) {
+    return (a.r.year || 9999) - (b.r.year || 9999) || a.idx - b.idx;
+  }).forEach(function (c) { bySeason[++next] = c; numbers.push(next); });
+  numbers.sort(function (a, b) { return a - b; });
+  var want = paramInt(inv, 's', 0);
+  if (want > 0) return bySeason[want] ? render(inv, bySeason[want].r.code, want) : { type: 'episode', data: [] };
+  if (numbers.length === 1) return render(inv, bySeason[numbers[0]].r.code, numbers[0]);
+  return { type: 'season', data: numbers.map(function (n) {
+    var c = bySeason[n];
+    return { method: 'link', id: n, url: link(inv, { code: c.r.code, s: n }), name: 'Сезон ' + n + (c.r.year ? ' (' + c.r.year + ')' : '') };
+  }) };
+}
+
+function handle(inv) {
+  var out = answer(inv);
+  if (out && typeof out === 'object' && out.rch === undefined) out.voice_lang = LANG;
+  return out;
+}

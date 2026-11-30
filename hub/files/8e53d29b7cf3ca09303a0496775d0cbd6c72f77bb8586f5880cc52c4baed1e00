@@ -1,0 +1,406 @@
+// HDRezka (rezka) — films and series. The owner's own HDRezka module (D200), ported to the core's host API; modified.
+//
+// Two hosts, kept apart (BL-280, D186):
+//  * standby-rezka.tv (PAGE) gives the item page — its voices, default voice and seasons — to a signed-in account only
+//    (a guest gets the login form). The module signs in there with the login and password the owner types into its
+//    card (POST /ajax/login/) and keeps the cookies it is given in the core's sealed session store (session.*), never
+//    in the cache. Those cookies go to this host only, with web headers: its ajax refuses the Android-app ones (403).
+//  * hdrzk.org (GUEST) gives the search and every stream (ajax get_cdn_series) to a guest, with the site's own
+//    Android-app headers: its search refuses a request without them (403). No cookie ever goes there: asked with the
+//    account, the site answers every voice and quality with its one-minute "buy premium" clip.
+// A failed sign-in (refused, a non-ok answer, the login form after it) is answered as such (accsdb) and not tried
+// again until the owner changes a field of the card or LOGIN_PAUSE_MS has passed; an invocation signs in once at most.
+// Not ported from the owner's module: the static `cookie` setting (the session comes from the sign-in only), the
+// TMDB-names fallback (it asks the alcopac server's own TMDB proxy), the host/pageHost/hls/proxyStreams/showPremium
+// settings (streams go direct, premium-only voices are not offered), the "similar" list of unmatched search hits.
+
+var GUEST = 'https://hdrzk.org', PAGE = 'https://standby-rezka.tv';
+var APP_VERSION = '2.2.5'; // the site's Android app the guest requests speak as: one constant, watched by the live check
+var UA = 'Mozilla/5.0 (Linux; Android 14; SHIELD Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+var TTL_SEARCH = 3600, TTL_PAGE = 21600, TTL_EPS = 1800, TTL_STREAM = 1800, TTL_MISS = 300;
+var LOGIN_PAUSE_MS = 600000;
+var REFUSED = 'refused:'; // a session that records a failed sign-in and its time, instead of cookies
+var MAX_HITS = 40, MAX_VOICES = 60, MAX_SEASONS = 100, MAX_EPISODES = 500, MAX_QUALITIES = 12, MAX_TEXT = 200;
+var MAX_QUERY = 200, MAX_TRIES = 6, MAX_COOKIES = 16;
+var MAX_SESSION = 4096; // the kept cookies, well under the session store's 8 KiB (modrt.MaxSession)
+var SESSION_COOKIE = /^(?:dle_[A-Za-z0-9_]{1,40}|PHPSESSID)$/; // the cookies the site signs in with
+var LANG = 'ru';
+// an item page's path, its first group the item id; the search hits and the page host share it
+var ITEM_PATH = /^(?:\/[a-z0-9_-]+){1,3}\/(\d{1,9})-[a-z0-9_-]{1,200}\.html$/i;
+var Q_ORDER = ['4K', '2K', '1080p Ultra', '1080p', '720p', '480p', '360p'];
+var TYPE_WORDS = /^(сериал|мультфильм|мультсериал|аниме|аниме-сериал|документальный|тв шоу|тв-шоу|мини-сериал)$/i;
+
+function modID() { return (typeof manifest !== 'undefined' && manifest && manifest.id) || 'rezka'; }
+function param(inv, k) { var v = inv.query && inv.query[k]; return v === undefined || v === null ? '' : String(v).trim(); }
+function setting(inv, k) { var v = inv.config && inv.config[k]; return v === undefined || v === null ? '' : String(v); }
+function digits(s) { return /^\d{1,9}$/.test(s) ? s : ''; }
+function clip(s) { s = String(s || ''); return s.length > MAX_TEXT ? s.slice(0, MAX_TEXT) : s; }
+function decodeEntities(s) {
+  return String(s || '').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ').replace(/&laquo;/g, '«').replace(/&raquo;/g, '»')
+    .replace(/&#(\d{1,6});/g, function (_, n) { return String.fromCharCode(parseInt(n, 10)); }).replace(/&amp;/g, '&');
+}
+function stripTags(s) { return clip(decodeEntities(String(s || '').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim()); }
+function norm(s) { return util.normalizeTitle(String(s || '')); }
+function remember(key, ttl, v) { cache.set(key, v, ttl); return v; }
+
+function link(inv, extra) {
+  var q = { title: param(inv, 'title'), original_title: param(inv, 'original_title'), year: param(inv, 'year'),
+    imdb_id: param(inv, 'imdb_id'), serial: param(inv, 'serial') }, p = [], k;
+  for (k in extra) q[k] = extra[k];
+  for (k in q) if (q[k] !== '' && q[k] !== undefined && q[k] !== null) p.push(k + '=' + util.urlencode(String(q[k])));
+  return inv.host + '/lite/' + modID() + '?' + p.join('&');
+}
+function empty(inv) { return { type: param(inv, 'serial') === '1' ? 'season' : 'movie', data: [] }; }
+function refused(msg) { return { accsdb: true, msg: 'HDRezka: ' + msg }; }
+
+// ---------- the guest host: search and streams ----------
+function guestHeaders(xhr) {
+  var h = { 'User-Agent': UA, 'Accept': xhr ? 'application/json, text/javascript, */*; q=0.01' : 'text/html,*/*',
+    'Accept-Language': 'ru,uk;q=0.9,en;q=0.8', 'Referer': GUEST + '/', 'Origin': GUEST,
+    'X-Hdrezka-Android-App': '1', 'X-Hdrezka-Android-App-Version': APP_VERSION };
+  if (xhr) h['X-Requested-With'] = 'XMLHttpRequest';
+  return h;
+}
+// the guest host answers a short burst with a transient 404 or 429 now and then: one gentle retry
+function guestPost(path, form) {
+  var send = function () { return http.post(GUEST + path, { form: form, headers: guestHeaders(true), timeout: 10 }); };
+  var res = send();
+  if (res.status === 404 || res.status === 429 || res.status === 503 || res.status === 0) {
+    util.sleep(900);
+    res = send();
+  }
+  if (!res.ok) { console.warn('rezka: POST ' + path + ' answered ' + res.status); return ''; }
+  return String(res.text || '');
+}
+function cdnAjax(form) {
+  var txt = guestPost('/ajax/get_cdn_series/?t=' + Date.now(), form);
+  if (!txt) return null;
+  try { var j = JSON.parse(txt); return j && typeof j === 'object' ? j : null; } catch (e) { return null; }
+}
+
+function hitPath(u) {
+  var m = /^https?:\/\/[^\/?#]+(\/[^?#]*)$/.exec(decodeEntities(u));
+  return m && ITEM_PATH.test(m[1]) ? m[1] : '';
+}
+function parseQuick(html) {
+  var out = [], m, re = /<a href="([^"]+)"><span class="enty">([\s\S]*?)<\/span>([^<]*)/g;
+  while ((m = re.exec(html)) !== null && out.length < MAX_HITS) {
+    var info = decodeEntities(m[3]).trim().replace(/^\(|\)$/g, ''), parts = info.split(/,\s*/), orig = [], year = 0;
+    // the year is the last part that starts with one: a name can be a number or start with one ("1917", "2001: …")
+    var at = parts.length;
+    while (at-- > 0) {
+      var ym = /^((?:19|20)\d{2})(?!\d)/.exec(parts[at].trim());
+      if (ym) { year = parseInt(ym[1], 10); break; }
+    }
+    for (var i = 0; i < (at < 0 ? parts.length : at); i++) {
+      var p = parts[i].trim();
+      if (!TYPE_WORDS.test(p)) orig.push(p);
+    }
+    out.push({ path: hitPath(m[1]), title: stripTags(m[2]), orig: clip(orig.join(', ')), year: year, info: clip(info) });
+  }
+  return out;
+}
+function parseFull(html) {
+  var out = [], m, re = /<div class="b-content__inline_item-link">\s*<a href="([^"]+)">([^<]*)<\/a>\s*<div>([^<]*)<\/div>/g;
+  while ((m = re.exec(html)) !== null && out.length < MAX_HITS) {
+    var ym = /(\d{4})/.exec(m[3]);
+    out.push({ path: hitPath(m[1]), title: stripTags(m[2]), orig: '', year: ym ? parseInt(ym[1], 10) : 0, info: stripTags(m[3]) });
+  }
+  return out;
+}
+function search(q) {
+  q = String(q || '').trim().slice(0, MAX_QUERY);
+  if (!q) return [];
+  var key = 'search:' + q.toLowerCase(), hit = cache.get(key);
+  if (hit) return hit;
+  var list = parseQuick(guestPost('/engine/ajax/search.php', { q: q }));
+  if (!list.length) {
+    var res = http.get(GUEST + '/search/?do=search&subaction=search&q=' + util.urlencode(q), { headers: guestHeaders(false), timeout: 12 });
+    if (res.ok) list = parseFull(String(res.text || ''));
+  }
+  list = list.filter(function (r) { return r.path; });
+  return remember(key, list.length ? TTL_SEARCH : TTL_MISS, list);
+}
+// a part marker ("[ТВ-1]") would break the exact match; "A / B" is two names
+function names(s) { return String(s || '').replace(/\[[^\]]*\]/g, ' ').split(/\s*\/\s*/).map(norm).filter(function (x) { return x; }); }
+function matches(r, wants) {
+  var all = names(r.orig).concat(names(r.title), [norm(r.orig), norm(String(r.title || '').replace(/\[[^\]]*\]/g, ' '))]);
+  return all.some(function (n) { return n && wants.indexOf(n) >= 0; });
+}
+// the search hits that are the card's title: by its name or original name, within a year of its year; a film or a
+// series as the card is when that leaves one of several
+function candidates(inv) {
+  var orig = param(inv, 'original_title'), title = param(inv, 'title'), year = parseInt(param(inv, 'year') || '0', 10);
+  var wants = [norm(orig), norm(title)].filter(function (x) { return x; }), queries = [], matched = [];
+  if (orig) queries.push(orig);
+  if (title && norm(title) !== norm(orig)) queries.push(title);
+  for (var i = 0; i < queries.length && !matched.length; i++) {
+    matched = search(queries[i]).filter(function (r) {
+      return matches(r, wants) && (!year || !r.year || Math.abs(r.year - year) <= 1);
+    });
+  }
+  var serial = param(inv, 'serial');
+  if (matched.length > 1 && (serial === '1' || serial === '0')) {
+    var byType = matched.filter(function (r) { return /\/series\/|\/animation\/|сериал/.test(r.path + ' ' + r.info) === (serial === '1'); });
+    if (byType.length) matched = byType;
+  }
+  return matched;
+}
+
+// ---------- the page host: the account's item page ----------
+// the session as kept: the account's cookies ("" none); a refused sign-in recorded within LOGIN_PAUSE_MS sets st.refused
+function keptCookies(st) {
+  var v = session.get() || '';
+  if (v.indexOf(REFUSED) !== 0) return v;
+  if (Date.now() - parseInt(v.slice(REFUSED.length), 10) < LOGIN_PAUSE_MS) st.refused = true;
+  else session.clear();
+  return '';
+}
+// the name=value of each sign-in cookie an answer sets (SESSION_COOKIE), as one Cookie header value; a deleted cookie
+// is none; null when they are more than a session keeps (MAX_COOKIES, MAX_SESSION)
+function cookieJar(setCookie) {
+  var out = [];
+  (Array.isArray(setCookie) ? setCookie : []).forEach(function (sc) {
+    var m = /^\s*([A-Za-z0-9_.-]{1,64})=([^;,\s]{1,512})/.exec(String(sc));
+    if (m && m[2] !== 'deleted' && SESSION_COOKIE.test(m[1])) out.push(m[1] + '=' + m[2]);
+  });
+  var jar = out.join('; ');
+  return out.length > MAX_COOKIES || jar.length > MAX_SESSION ? null : jar;
+}
+// a failed sign-in, whatever its cause, is recorded: no sign-in again until LOGIN_PAUSE_MS has passed or the card changes
+function signInFailed(st, why) {
+  session.set(REFUSED + Date.now());
+  st.refused = true;
+  st.signedIn = false;
+  console.warn('rezka: the sign-in failed: ' + why);
+  return false;
+}
+// signs in once per invocation; true when the site took the login and password (st.cookie: what it set)
+function signIn(inv, st) {
+  if (st.signedIn !== undefined) return st.signedIn;
+  st.signedIn = false;
+  var res = http.post(PAGE + '/ajax/login/', {
+    form: { login_name: setting(inv, 'login'), login_password: setting(inv, 'password'), login_not_save: '0' },
+    headers: { 'User-Agent': UA, 'Accept': 'application/json, text/javascript, */*; q=0.01', 'X-Requested-With': 'XMLHttpRequest',
+      'Origin': PAGE, 'Referer': PAGE + '/' }, timeout: 12 });
+  if (!res.ok) return signInFailed(st, 'the site answered ' + res.status);
+  var ok = false;
+  try { ok = JSON.parse(String(res.text || '')).success === true; } catch (e) { ok = false; }
+  if (!ok) return signInFailed(st, 'the site refused the login or password');
+  // a sign-in that sets no cookie the page host takes shows its login form next: itemOf records that failure (a
+  // recording keeps no Set-Cookie, so the cookies are not asked for here)
+  st.cookie = cookieJar(res.setCookie);
+  if (st.cookie === null) return signInFailed(st, 'the site set more cookies than a session keeps');
+  if (st.cookie) session.set(st.cookie);
+  else session.clear();
+  st.signedIn = true;
+  return true;
+}
+// the item page at path: {wall} when it is the login form, null when it is not there; a redirect must stay on the same
+// item (the site moves a series to "…-latest.html")
+function pageAt(path, cookie) {
+  var h = { 'User-Agent': UA, 'Accept': 'text/html,application/xhtml+xml,*/*', 'Accept-Language': 'ru,uk;q=0.9', 'Referer': PAGE + '/' };
+  if (cookie) h.Cookie = cookie;
+  var res = http.get(PAGE + path, { headers: h, timeout: 12 });
+  if (!res.ok) return null;
+  var html = String(res.text || '');
+  if (!/initCDN(Movies|Series)Events/.test(html)) return /login_name/.test(html) ? { wall: true } : null;
+  var m = /^https:\/\/standby-rezka\.tv(\/[^?#]*)$/.exec(String(res.url || '')), id = ITEM_PATH.exec(path)[1];
+  var at = m && ITEM_PATH.exec(m[1]);
+  if (!at || at[1] !== id) { console.warn('rezka: the page of item ' + id + ' went elsewhere'); return null; }
+  return { html: html, path: m[1] };
+}
+function parseItem(html, path) {
+  var it = { path: path, id: '', serial: false, seasons: [], title: '', voices: [], defT: '' };
+  var ms = /initCDNSeriesEvents\(\s*(\d{1,9})\s*,\s*(\d{1,9})/.exec(html);
+  var mm = /initCDNMoviesEvents\(\s*(\d{1,9})\s*,\s*(\d{1,9})\s*,\s*(\d)\s*,\s*(\d)\s*,\s*(\d)/.exec(html), def = {};
+  if (ms) { it.serial = true; it.id = ms[1]; it.defT = ms[2]; }
+  else if (mm) { it.id = mm[1]; it.defT = mm[2]; def = { cam: mm[3], ads: mm[4], dir: mm[5] }; }
+  var t = /<div class="b-post__title">\s*<h1[^>]*>([\s\S]*?)<\/h1>/.exec(html);
+  if (t) it.title = stripTags(t[1]);
+  var m, re = /<li([^>]*class="b-translator__item[^"]*"[^>]*)>([\s\S]*?)<\/li>/g;
+  while ((m = re.exec(html)) !== null && it.voices.length < MAX_VOICES) {
+    var attrs = m[1], a = function (n) { var x = new RegExp(n + '="([^"]*)"').exec(attrs); return x ? decodeEntities(x[1]) : ''; };
+    var tid = digits(a('data-translator_id'));
+    if (!tid) continue;
+    var name = clip(a('title') || stripTags(m[2])), flag = /<img[^>]*title="([^"]+)"/.exec(m[2]);
+    if (flag && name.toLowerCase().indexOf(flag[1].toLowerCase()) < 0) name = clip(name + ' (' + decodeEntities(flag[1]) + ')');
+    it.voices.push({ t: tid, name: name, prem: /b-prem_translator/.test(attrs), cam: a('data-camrip') === '1' ? '1' : '0',
+      ads: a('data-ads') === '1' ? '1' : '0', dir: a('data-director') === '1' ? '1' : '0' });
+  }
+  if (!it.voices.length && it.defT) {
+    var tr = /<h2>В переводе<\/h2>:<\/td>\s*<td>([^<]+)<\/td>/.exec(html);
+    it.voices.push({ t: it.defT, name: tr ? stripTags(tr[1]) : 'По умолчанию', prem: false, cam: def.cam || '0', ads: def.ads || '0', dir: def.dir || '0' });
+  }
+  var sre = /<li class="b-simple_season__item[^"]*" data-tab_id="(\d{1,4})"[^>]*>([^<]*)<\/li>/g, sm, seen = {};
+  while ((sm = sre.exec(html)) !== null && it.seasons.length < MAX_SEASONS) {
+    if (!seen[sm[1]]) { seen[sm[1]] = 1; it.seasons.push({ n: parseInt(sm[1], 10), name: stripTags(sm[2]) }); }
+  }
+  return it;
+}
+// the item at path, read from the page host signed in: the kept session first, a sign-in when there is none or the page
+// shows the login form; null when it cannot be read (st.refused: the sign-in failed, now or within LOGIN_PAUSE_MS)
+function itemOf(inv, path, st) {
+  var id = ITEM_PATH.exec(path)[1], key = 'item:' + id, hit = cache.get(key);
+  if (hit) return hit;
+  var cookie = keptCookies(st), page = null;
+  if (st.refused) return null;
+  if (cookie) {
+    page = pageAt(path, cookie);
+    if (page && page.wall) session.clear();
+  }
+  if (!cookie || page && page.wall) {
+    if (!signIn(inv, st)) return null;
+    page = pageAt(path, st.cookie);
+    if (page && page.wall) { signInFailed(st, 'the page still shows the login form'); return null; }
+  }
+  if (!page || page.wall) { console.warn('rezka: no item page for item ' + id); return null; }
+  var it = parseItem(page.html, page.path);
+  return it.id === id ? remember(key, TTL_PAGE, it) : null;
+}
+
+// ---------- streams ----------
+// a stream list as the site writes it, "[label]url or url,[label]…"; the app's encoded form is decoded (the site's
+// Android app 2.2.5: "#h" then base64 with "//_//" + 16 characters of noise put in, up to 20 times)
+function decodeStreams(s) {
+  s = String(s || '');
+  if (!s || s === 'false') return '';
+  if (s.charAt(0) === '[' || /^https?:/.test(s)) return s;
+  if (s.charAt(0) === '#') s = s.slice(2);
+  for (var i = 0; i < 20; i++) {
+    var at = s.indexOf('//_//');
+    if (at < 0) break;
+    s = s.slice(0, at) + s.slice(at + 21);
+  }
+  try { var d = atob(s); return d.charAt(0) === '[' ? d : ''; } catch (e) { return ''; }
+}
+function parseQualities(raw) {
+  var out = [];
+  decodeStreams(raw).split(/,(?=\[)/).slice(0, 4 * MAX_QUALITIES).forEach(function (p) {
+    var m = /^\[([\s\S]*?)\]([\s\S]*)$/.exec(p);
+    if (!m || /pjs-prem-quality|pjs-registered-quality/.test(m[1])) return; // premium: the clip; registered: none for a guest
+    var u = m[2].split(/\s+or\s+/).map(function (x) { return x.trim(); }).filter(function (x) { return /^https:\/\/[^\s"'<>]+$/.test(x); })[0];
+    if (u && out.length < MAX_QUALITIES) out.push({ q: stripTags(m[1]), u: u.replace(/:hls:manifest\.m3u8$/, '') });
+  });
+  // best known first; a label not in Q_ORDER after them all, in the site's order
+  var rank = function (x) { var i = Q_ORDER.indexOf(x.q); return i < 0 ? Q_ORDER.length : i; };
+  return out.map(function (x, i) { return { x: x, i: i }; })
+    .sort(function (a, b) { return rank(a.x) - rank(b.x) || a.i - b.i; })
+    .map(function (o) { return o.x; });
+}
+function parseSubs(s) {
+  var out = [], m, re = /\[([^\]]{0,100})\](https:\/\/[^,\s\[]+)/g;
+  while ((m = re.exec(String(s || ''))) !== null && out.length < 20) out.push({ label: m[1] || 'Subtitles', url: m[2] });
+  return out;
+}
+// the guest stream of a film voice or an episode: {qualities, subtitle}, or null (premium only, or none)
+function streamOf(it) {
+  var form = it.s ? { id: it.id, translator_id: it.t, season: it.s, episode: it.e, action: 'get_episodes' }
+    : { id: it.id, translator_id: it.t, is_camrip: it.cam, is_ads: it.ads, is_director: it.dir, action: 'get_movie' };
+  var key = 'stream:' + JSON.stringify(form), hit = cache.get(key);
+  if (hit) return hit.qualities.length ? hit : null;
+  var j = cdnAjax(form);
+  if (!j || j.success !== true) return null;
+  var premium = j.premium_content === 1 || j.premium_content === '1';
+  var r = { qualities: premium ? [] : parseQualities(j.url), subtitle: typeof j.subtitle === 'string' ? j.subtitle : '' };
+  remember(key, r.qualities.length ? TTL_STREAM : TTL_MISS, r);
+  return r.qualities.length ? r : null;
+}
+// the seasons and episodes of a voice as a guest gets them
+function episodesOf(id, t) {
+  var key = 'eps:' + id + ':' + t, hit = cache.get(key);
+  if (hit) return hit;
+  var j = cdnAjax({ id: id, translator_id: t, action: 'get_episodes' });
+  if (!j || j.success !== true) return null;
+  var r = { seasons: [], eps: {}, premium: j.premium_content === 1 || j.premium_content === '1' }, m, n = 0;
+  var reS = /data-tab_id="(\d{1,4})"[^>]*>([^<]*)</g, reE = /data-season_id="(\d{1,4})"\s+data-episode_id="(\d{1,5})"[^>]*>([^<]*)</g;
+  while ((m = reS.exec(String(j.seasons || ''))) !== null && r.seasons.length < MAX_SEASONS) r.seasons.push({ n: parseInt(m[1], 10), name: stripTags(m[2]) });
+  while ((m = reE.exec(String(j.episodes || ''))) !== null && n++ < MAX_EPISODES) (r.eps[m[1]] = r.eps[m[1]] || []).push({ e: parseInt(m[2], 10), name: stripTags(m[3]) });
+  return remember(key, TTL_EPS, r);
+}
+
+// ---------- answers ----------
+// the voices offered: premium-only ones play the clip to a guest, so they go unless every voice is one
+function offered(item) {
+  var v = item.voices.filter(function (x) { return !x.prem; });
+  v = v.length ? v : item.voices;
+  return v.filter(function (x) { return x.t === item.defT; }).concat(v.filter(function (x) { return x.t !== item.defT; }));
+}
+function shown(inv, item) { return param(inv, 'title') || item.title; }
+function movieAnswer(inv, item) {
+  return { type: 'movie', data: offered(item).map(function (v) {
+    return { method: 'call', url: link(inv, { play: 1, rid: item.id, t: v.t, cam: v.cam, ads: v.ads, dir: v.dir, vn: v.name }),
+      name: v.name, title: shown(inv, item) + ' (' + v.name + ')', voice_name: v.name };
+  }) };
+}
+function hasSeason(ep, s) { return !!(ep && ep.eps[String(s)] && ep.eps[String(s)].length); }
+// the season list, or season s's episodes in the asked voice t (else the default voice, else the next one that has it)
+function serialAnswer(inv, item) {
+  var voices = offered(item), t = digits(param(inv, 't')), s = parseInt(param(inv, 's'), 10), cur = null, ep = null;
+  var order = voices.filter(function (v) { return v.t === t; }).concat(voices.filter(function (v) { return v.t !== t; }));
+  for (var i = 0; i < order.length && i < MAX_TRIES; i++) {
+    var e = episodesOf(item.id, order[i].t);
+    if (!e || !e.seasons.length || e.premium || (s > 0 && !hasSeason(e, s))) continue;
+    cur = order[i]; ep = e; break;
+  }
+  if (!(s > 0)) {
+    var seen = {}, seasons = [];
+    item.seasons.concat(ep ? ep.seasons : []).forEach(function (x) { if (!seen[x.n]) { seen[x.n] = 1; seasons.push(x); } });
+    seasons.sort(function (a, b) { return a.n - b.n; });
+    return { type: 'season', data: seasons.map(function (x) {
+      return { method: 'link', id: x.n, name: x.name || ('Сезон ' + x.n), url: link(inv, { href: item.path, s: x.n, t: cur ? cur.t : '' }) };
+    }) };
+  }
+  if (!cur) return { type: 'episode', data: [] };
+  return { type: 'episode',
+    voice: voices.map(function (v) { return { name: v.name, active: v.t === cur.t, url: link(inv, { href: item.path, s: s, t: v.t }) }; }),
+    data: ep.eps[String(s)].map(function (x) {
+      var name = x.name || ('Серия ' + x.e);
+      return { method: 'call', url: link(inv, { play: 1, rid: item.id, t: cur.t, s: s, e: x.e, vn: cur.name }),
+        s: s, e: x.e, name: name, title: shown(inv, item) + ' (' + name + ')', voice_name: cur.name };
+    }) };
+}
+function playAnswer(inv) {
+  var it = { id: digits(param(inv, 'rid')), t: digits(param(inv, 't')) }, s = digits(param(inv, 's')), e = digits(param(inv, 'e'));
+  if (!it.id || !it.t) return { rch: false };
+  if (s && e) { it.s = s; it.e = e; } else {
+    it.cam = param(inv, 'cam') === '1' ? '1' : '0'; it.ads = param(inv, 'ads') === '1' ? '1' : '0'; it.dir = param(inv, 'dir') === '1' ? '1' : '0';
+  }
+  var st = streamOf(it);
+  if (!st) return { rch: false };
+  var q = {};
+  st.qualities.forEach(function (x) { q[x.q] = x.u; });
+  var r = { method: 'play', url: st.qualities[0].u, quality: q, title: clip(param(inv, 'title') + (s && e ? ' (S' + s + 'E' + e + ')' : '')) };
+  var vn = clip(param(inv, 'vn'));
+  if (vn) r.voice_name = vn;
+  var subs = parseSubs(st.subtitle);
+  if (subs.length) r.subtitles = subs;
+  return r;
+}
+
+function answer(inv) {
+  if (param(inv, 'play')) return playAnswer(inv);
+  if (inv.checksearch) return candidates(inv).length ? { rch: true, type: param(inv, 'serial') === '1' ? 'season' : 'movie' } : { rch: false };
+  if (typeof session === 'undefined') return refused('the module signs in with the core’s session store only');
+  if (!setting(inv, 'login') || !setting(inv, 'password')) return refused('type the login and password into the module’s card');
+  var path = param(inv, 'href');
+  if (!path) {
+    var found = candidates(inv);
+    if (found.length > 1) return { type: 'similar', data: found.slice(0, 12).map(function (r) {
+      return { title: r.title, year: r.year || '', details: r.info, url: link(inv, { href: r.path }) };
+    }) };
+    if (!found.length) return empty(inv);
+    path = found[0].path;
+  }
+  if (!ITEM_PATH.test(path)) return empty(inv);
+  var st = {}, item = itemOf(inv, path, st);
+  if (!item) return st.refused ? refused('the sign-in failed (the login or password in the module’s card, or the site); the next try in 10 minutes or after a change of the card') : empty(inv);
+  return item.serial ? serialAnswer(inv, item) : movieAnswer(inv, item);
+}
+
+function handle(inv) {
+  var out = answer(inv);
+  if (out && typeof out === 'object' && out.rch === undefined && !out.accsdb) out.voice_lang = LANG;
+  return out;
+}

@@ -1,0 +1,63 @@
+{
+  "id": "eneyidatv",
+  "name": "Eneyida",
+  "version": "1.0.1",
+  "author": "RE-SERVED",
+  "description": "eneyida.tv — фільми та серіали з українським озвученням. Пошук за назвою на сайті, плеєр hdvbua.pro (HLS), сезони, озвучення й серії; стрими через проксі сервера.",
+  "entry": "index.js",
+  "content_types": [
+    "movie",
+    "serial"
+  ],
+  "quality": "FHD",
+  "languages": [
+    "uk"
+  ],
+  "ukrainian": true,
+  "tags": [
+    "ukrainian"
+  ],
+  "core": {
+    "api": 1,
+    "points": [
+      "source"
+    ],
+    "permissions": [
+      "http:eneyida.tv",
+      "http:ashdi.vip",
+      "http:*.ashdi.vip",
+      "http:sniplyo.online",
+      "http:creavio.online",
+      "http:zetvideo.net",
+      "http:*.zetvideo.net",
+      "http:moonanime.art",
+      "http:*.moonanime.art",
+      "http:hdvbua.pro",
+      "http:*.hdvbua.pro",
+      "http:tortuga.tw",
+      "http:*.tortuga.tw",
+      "cache",
+      "proxy"
+    ],
+    "license": "LicenseRef-RE-SERVED-first-party AND Apache-2.0",
+    "nav_keys": [
+      "item",
+      "s",
+      "v"
+    ],
+    "replaces": [
+      "eneyida"
+    ],
+    "i18n": {
+      "uk": {
+        "name": "Eneyida"
+      },
+      "en": {
+        "name": "Eneyida"
+      },
+      "ru": {
+        "name": "Eneyida"
+      }
+    }
+  }
+}

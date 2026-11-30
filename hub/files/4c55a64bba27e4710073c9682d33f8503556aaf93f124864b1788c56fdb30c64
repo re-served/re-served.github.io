@@ -1,0 +1,216 @@
+// Based on lampame/lampac-ukraine LME.StarLight (Apache-2.0); modified, see NOTICE.
+// StarLight (starlight.digital) — the free VOD shows of the StarLightMedia channels (СТБ, ICTV, Новий): «Хата на
+// тата», «Холостяк». The site has shows only, no films: a film card ends not found.
+// Flow: live-search?q= (title, then original) → the exact title → project page (seasons[], the episodes of the
+// newest few in seasonsGallery[]) → a season: its gallery, else the season page (seasonGallery.items) →
+// episode → player-api/<hash>?referer= → video[0].mediaHlsNoAdv ‖ mediaHls, an HLS master.
+// Changes from upstream: no update check, statistics or remote switch; the season page's episodes are read
+// from seasonGallery.items (upstream reads items and finds none); a stream must lie on the site's own hosts.
+
+var SITE = 'https://tp-back.starlight.digital/ua';
+var PLAYER = 'https://vcms-api2.starlight.digital/player-api';
+var PLAYER_REFERER = 'https://teleportal.ua/';
+var STREAM_HOST = /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.starlight\.digital\//;
+var LANG = 'uk', SITE_LANG = 'ua', VOICE = 'StarLight';
+var TTL_SEARCH = 900, TTL_PAGE = 600, TTL_STREAM = 300;
+var MAX_SEASONS = 60, MAX_EPISODES = 300;
+var EMPTY = { type: 'movie', data: [] };
+
+function setting(inv, key) {
+  var c = inv.config || {};
+  return c[key] === undefined || c[key] === null ? false : c[key];
+}
+function modID() { return (typeof manifest !== 'undefined' && manifest && manifest.id) || 'starlightdigital'; }
+function param(inv, key) { var v = inv.query[key]; return v === undefined || v === null ? '' : String(v).trim(); }
+function paramInt(inv, key, dflt) { var n = parseInt(param(inv, key), 10); return isNaN(n) ? dflt : n; }
+function norm(s) { return util.normalizeTitle(s || ''); }
+function okSlug(s) { return /^[a-z0-9][a-z0-9_-]{0,80}$/i.test(String(s || '')); }
+function okHash(s) { return /^[A-Za-z0-9_-]{6,128}$/.test(String(s || '')); }
+
+// Stored as JSON text: the module cache is shared by parallel requests, and an object read from it is live.
+function remember(key, ttl, make) {
+  var hit = cache.get(key);
+  if (typeof hit === 'string' && hit.charAt(0) === '~') {
+    try { return JSON.parse(hit.slice(1)); } catch (e) { /* rebuilt below */ }
+  }
+  var v = make();
+  if (v !== undefined && v !== null) cache.set(key, '~' + JSON.stringify(v), ttl);
+  return v;
+}
+function fetchJSON(url) {
+  var res = http.get(url, { timeout: 10, headers: { 'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json' } });
+  var body = res && res.ok ? res.text : '';
+  if (!body) return null;
+  try { return JSON.parse(body); } catch (e) { return null; }
+}
+
+// ---------- site ----------
+// The projects a title search lists: { path: 'show/stb/hatanatata', title }.
+function search(q) {
+  return remember('s:' + norm(q), TTL_SEARCH, function () {
+    var d = fetchJSON(SITE + '/live-search?q=' + util.urlencode(q));
+    if (!Array.isArray(d)) return null;
+    var out = [];
+    d.forEach(function (x) {
+      if (x && okSlug(x.typeSlug) && okSlug(x.channelSlug) && okSlug(x.projectSlug)) {
+        out.push({ path: x.typeSlug + '/' + x.channelSlug + '/' + x.projectSlug, title: String(x.title || '') });
+      }
+    });
+    return out;
+  });
+}
+function episodesOf(items) {
+  var out = [];
+  (Array.isArray(items) ? items : []).forEach(function (it) {
+    if (!it || !okHash(it.hash)) return;
+    var n = parseInt(it.seriesTitle, 10);
+    if (isNaN(n)) {
+      var m = /(\d+)\s*(?:випуск|серія|серия)/i.exec(String(it.title || ''));
+      n = m ? parseInt(m[1], 10) : 0;
+    }
+    out.push({ n: n > 0 ? n : 0, name: String(it.title || ''), hash: String(it.hash) });
+  });
+  return out.slice(0, MAX_EPISODES);
+}
+// The season a slug or title names: "sezon-3", "Сезон 3", "3 сезон", "12-й сезон"; 0 when it names none (a title
+// with another number in it, a year, names no season).
+function seasonNumber(s) {
+  var m = /^sezon-(\d{1,3})$/.exec(s.slug) || /(?:^|\D)(\d{1,3})(?:-?(?:й|ий|ій|го))?\s+сезон/i.exec(s.title) ||
+    /сезон\s+(\d{1,3})(?!\d)/i.exec(s.title);
+  return m ? parseInt(m[1], 10) : 0;
+}
+// A project: { title, seasons: [{ n, slug, title, eps }] } by season number; eps is null until the
+// season page is read (the project page carries the episodes of its newest seasons only).
+function project(path) {
+  return remember('p:' + path, TTL_PAGE, function () {
+    var d = fetchJSON(SITE + '/' + path);
+    if (!d || typeof d !== 'object') return null;
+    var found = Object.create(null), order = [];
+    var add = function (x, eps) {
+      if (!x || !okSlug(x.seasonSlug) || found[x.seasonSlug]) return;
+      found[x.seasonSlug] = { slug: String(x.seasonSlug), title: String(x.title || ''), eps: eps };
+      order.push(found[x.seasonSlug]);
+    };
+    (Array.isArray(d.seasons) ? d.seasons : []).forEach(function (x) { add(x, null); });
+    (Array.isArray(d.seasonsGallery) ? d.seasonsGallery : []).forEach(function (x) {
+      if (x && Array.isArray(x.items) && x.items.length) {
+        if (found[x.seasonSlug]) found[x.seasonSlug].eps = episodesOf(x.items);
+        else add(x, episodesOf(x.items));
+      } else add(x, null);
+    });
+    var numbered = [], other = [], used = {};
+    order.slice(0, MAX_SEASONS).forEach(function (s) {
+      s.n = seasonNumber(s);
+      if (s.n > 0 && !used[s.n]) { used[s.n] = 1; numbered.push(s); } else other.push(s);
+    });
+    numbered.sort(function (a, b) { return a.n - b.n; });
+    // a season that names no number (a special) goes after the numbered ones, the oldest first (the site lists newest first)
+    var next = numbered.length ? numbered[numbered.length - 1].n : 0;
+    other.reverse().forEach(function (s) { s.n = ++next; numbered.push(s); });
+    return { title: String(d.title || ''), seasons: numbered };
+  });
+}
+// The episodes of a season, by number; the season page when the project page gave none.
+function episodes(path, season) {
+  var eps = season.eps;
+  if (!eps) {
+    eps = remember('e:' + path + '/' + season.slug, TTL_PAGE, function () {
+      var d = fetchJSON(SITE + '/' + path + '/' + season.slug);
+      return d && d.seasonGallery ? episodesOf(d.seasonGallery.items) : null;
+    });
+  }
+  if (!eps) return [];
+  // an episode the site does not number, or numbers twice, goes after the numbered ones
+  var top = 0, seen = {};
+  eps.forEach(function (e) { if (e.n > top) top = e.n; });
+  var out = eps.map(function (e) {
+    var n = e.n;
+    if (n <= 0 || seen[n]) n = ++top;
+    seen[n] = 1;
+    return { n: n, name: e.name, hash: e.hash };
+  });
+  return out.sort(function (a, b) { return a.n - b.n; });
+}
+// A player-api hash → the stream's HLS master ('' when the video has none, or it lies elsewhere).
+function stream(hash) {
+  return remember('v:' + hash, TTL_STREAM, function () {
+    var d = fetchJSON(PLAYER + '/' + hash + '?referer=' + util.urlencode(PLAYER_REFERER) + '&lang=' + SITE_LANG);
+    if (!d) return null;
+    var v = Array.isArray(d.video) ? d.video[0] : null;
+    var u = v ? (v.mediaHlsNoAdv || v.mediaHls) : '';
+    return typeof u === 'string' && STREAM_HOST.test(u) ? { url: u } : { miss: 1 };
+  });
+}
+
+// ---------- matching ----------
+// The project of the card: the exact title (the card's, then its original) among what the search lists. The site
+// has shows only, so a film card matches none; its search results carry no year. The shows are StarLight's own, made
+// in Ukrainian or Russian (TMDB lists some with a Russian original), so the card's Ukrainian title counts for an
+// original language uk, ru or none, or when the original title is that same title; a show of another language under
+// another original title («The Bachelor», en) is another show of the same Ukrainian name.
+function match(inv) {
+  if (paramInt(inv, 'serial', -1) === 0) return null;
+  var lang = param(inv, 'original_language').toLowerCase(), wants = [], qs = [];
+  var ownTitle = lang === '' || lang === 'uk' || lang === 'ru' || norm(param(inv, 'original_title')) === norm(param(inv, 'title'));
+  [ownTitle ? param(inv, 'title') : '', param(inv, 'original_title')].forEach(function (t) {
+    var n = norm(t);
+    if (n && wants.indexOf(n) < 0) { wants.push(n); qs.push(t); }
+  });
+  for (var i = 0; i < qs.length; i++) {
+    var hits = (search(qs[i]) || []).filter(function (h) { return wants.indexOf(norm(h.title)) >= 0; });
+    if (hits.length) return hits[0].path;
+  }
+  return null;
+}
+
+// ---------- answers ----------
+function link(inv, extra) {
+  var base = { title: param(inv, 'title'), original_title: param(inv, 'original_title'), serial: param(inv, 'serial') },
+    pairs = [], k;
+  for (k in extra) base[k] = extra[k];
+  for (k in base) if (base[k] !== '') pairs.push(k + '=' + util.urlencode(String(base[k])));
+  return inv.host + '/lite/' + modID() + '?' + pairs.join('&');
+}
+function seasonsAnswer(inv, path, pj) {
+  return { type: 'season', data: pj.seasons.map(function (s) {
+    return { method: 'link', id: s.n, url: link(inv, { path: path, s: s.n }), name: s.title || 'Сезон ' + s.n };
+  }) };
+}
+function episodesAnswer(inv, path, pj, n) {
+  var season = pj.seasons.filter(function (s) { return s.n === n; })[0];
+  if (!season) return { type: 'episode', data: [] };
+  var shown = param(inv, 'title') || pj.title;
+  return { type: 'episode', data: episodes(path, season).map(function (e) {
+    var name = e.name || 'Серія ' + e.n;
+    return { method: 'call', url: link(inv, { path: path, play: e.hash, s: n, e: e.n }), s: n, e: e.n, name: name,
+      title: shown + ' (' + name + ')', voice_name: VOICE };
+  }) };
+}
+function play(inv) {
+  var hash = param(inv, 'play');
+  if (!okHash(hash)) return { rch: false, error: 'id' };
+  var st = stream(hash);
+  if (!st || !st.url) return { rch: false, error: 'stream' };
+  var s = paramInt(inv, 's', 0), e = paramInt(inv, 'e', 0);
+  return { method: 'play', url: setting(inv, 'proxyStreams') ? proxy.url(st.url, modID()) : st.url,
+    title: param(inv, 'title') + (s && e ? ' (S' + s + 'E' + e + ')' : ''), voice_name: VOICE };
+}
+
+function answer(inv) {
+  if (inv.checksearch) return match(inv) ? { rch: true, type: 'movie', quality: manifest.quality || 'HD' } : { rch: false };
+  if (param(inv, 'play')) return play(inv);
+  var path = param(inv, 'path');
+  if (path && !/^[a-z0-9_-]+\/[a-z0-9_-]+\/[a-z0-9_-]+$/i.test(path)) return EMPTY;
+  if (!path) path = match(inv);
+  if (!path) return EMPTY;
+  var pj = project(path);
+  if (!pj || !pj.seasons.length) return EMPTY;
+  var s = paramInt(inv, 's', 0);
+  return s > 0 ? episodesAnswer(inv, path, pj, s) : seasonsAnswer(inv, path, pj);
+}
+
+function handle(inv) {
+  var out = answer(inv);
+  if (out && typeof out === 'object' && out.rch === undefined) out.voice_lang = LANG;
+  return out;
+}

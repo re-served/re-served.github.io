@@ -1,0 +1,62 @@
+{
+  "id": "mirage",
+  "name": "Mirage",
+  "version": "1.0.0",
+  "author": "RE-SERVED",
+  "description": "Mirage — фільми та серіали до 1080p (API apbugall, плеєр stravers/stloadi, CDN vkvideo.cloud). Потрібен ваш API-токен apbugall: введіть його в картці модуля. Плеєр і CDN отримують один User-Agent; стрим іде через ядро; коли CDN відмовляє, модуль так і каже. Токен зберігається зашифрованим і йде лише до API та плеєра Mirage.",
+  "entry": "index.js",
+  "content_types": [
+    "movie",
+    "serial"
+  ],
+  "quality": "4K",
+  "languages": [
+    "ru",
+    "uk"
+  ],
+  "config_schema": [
+    {
+      "key": "token",
+      "label": "API-токен apbugall",
+      "type": "secret",
+      "description": "Токен вашого доступу до API apbugall. Зберігається зашифрованим і ніколи не показується."
+    }
+  ],
+  "core": {
+    "api": 1,
+    "points": [
+      "source"
+    ],
+    "permissions": [
+      "http:api.apbugall.org",
+      "http:*.stravers.live",
+      "http:*.stloadi.live",
+      "http:*.vkvideo.cloud",
+      "cache",
+      "proxy",
+      "secrets"
+    ],
+    "license": "LicenseRef-RE-SERVED-first-party",
+    "i18n": {
+      "uk": {
+        "name": "Mirage",
+        "description": "Mirage — фільми та серіали до 1080p (API apbugall, плеєр stravers/stloadi, CDN vkvideo.cloud). Потрібен ваш API-токен apbugall: введіть його в картці модуля. Плеєр і CDN отримують один User-Agent; стрим іде через ядро; коли CDN відмовляє, модуль так і каже. Токен зберігається зашифрованим і йде лише до API та плеєра Mirage."
+      },
+      "en": {
+        "name": "Mirage",
+        "description": "Mirage — films and series up to 1080p (the apbugall API, the stravers/stloadi player, the vkvideo.cloud CDN). It needs your apbugall API token: type it into the module's card. The player and the CDN get one User-Agent; the stream goes through the core; when the CDN refuses, the module says so. The token is kept sealed and goes to the Mirage API and player only."
+      },
+      "ru": {
+        "name": "Mirage",
+        "description": "Mirage — фильмы и сериалы до 1080p (API apbugall, плеер stravers/stloadi, CDN vkvideo.cloud). Нужен ваш API-токен apbugall: введите его в карточке модуля. Плеер и CDN получают один User-Agent; стрим идёт через ядро; когда CDN отказывает, модуль так и говорит. Токен хранится зашифрованным и уходит только к API и плееру Mirage."
+      }
+    },
+    "nav_keys": [
+      "s",
+      "t",
+      "e",
+      "play",
+      "vn"
+    ]
+  }
+}

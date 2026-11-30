@@ -1,0 +1,72 @@
+{
+  "id": "starlightdigital",
+  "name": "StarLight",
+  "version": "1.0.0",
+  "author": "alcopac",
+  "description": "StarLight (starlight.digital) — безкоштовні українські шоу каналів СТБ, ICTV і Новий («Хата на тата», «Холостяк»). Пошук за точною назвою, сезони й випуски зі сторінок проєкту, HLS без реклами. Фільмів на сайті немає.",
+  "entry": "index.js",
+  "content_types": [
+    "serial"
+  ],
+  "quality": "HD",
+  "languages": [
+    "uk"
+  ],
+  "ukrainian": true,
+  "tags": [
+    "ukrainian",
+    "tv"
+  ],
+  "config_schema": [
+    {
+      "key": "proxyStreams",
+      "label": "Проксировать стримы",
+      "type": "bool",
+      "default": false
+    }
+  ],
+  "core": {
+    "api": 1,
+    "points": [
+      "source"
+    ],
+    "permissions": [
+      "http:*.starlight.digital",
+      "cache",
+      "proxy"
+    ],
+    "license": "Apache-2.0",
+    "origin": [
+      {
+        "repo": "https://github.com/lampame/lampac-ukraine",
+        "commit": "e358de580bba3f4bca3a869e2ab3675c8ca2f80c",
+        "license": "Apache-2.0",
+        "files": [
+          "LME.StarLight/StarLightInvoke.cs",
+          "LME.StarLight/Controller.cs",
+          "LME.StarLight/Models/StarLightModels.cs"
+        ]
+      }
+    ],
+    "nav_keys": [
+      "path",
+      "s",
+      "e",
+      "play"
+    ],
+    "replaces": [
+      "starlight"
+    ],
+    "i18n": {
+      "uk": {
+        "name": "StarLight"
+      },
+      "en": {
+        "name": "StarLight"
+      },
+      "ru": {
+        "name": "StarLight"
+      }
+    }
+  }
+}

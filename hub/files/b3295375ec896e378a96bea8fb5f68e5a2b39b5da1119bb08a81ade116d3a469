@@ -1,0 +1,434 @@
+// Mirage (mirage) — films and series up to 1080p (the list may show 4K titles; streams stop at MAX_Q, as 2160p and
+// 1440p are AV1). The owner's own Mirage module (D200), ported to the core's host API;
+// modified (D202: one fixed User-Agent, no fallback pool, no sidecar).
+//
+// Flow, no browser:
+//   API   GET api.apbugall.org/?token=<the card's token>&imdb|kp|name=…  -> token_movie and the player's host
+//   page  GET <player>/?token_movie=…&token=…   -> fileList (voices, seasons, episodes), <meta name="viewporti">,
+//                                                  the page's own token
+//   POST  <player>/bnsi/movies/<file id>, header Borth = fingerprint|ZQ(Zx(ZU(viewporti)))  -> hlsSource qualities
+//   one GET of the chosen master playlist (the preflight), then every CDN URL (vkvideo.cloud) relayed by the core.
+// The player's host is the one the API's iframe names (*.stravers.live today, *.stloadi.live before), never a fixed
+// one. Page, /bnsi/movies and the CDN all get one User-Agent: the CDN binds its sessions to IP + User-Agent and refuses
+// a client that switches. A refusal of the CDN (a 403, X-VD client_blocked; or session_blocked / token_decrypt again
+// after one fresh session) is answered as a block, never as a stream that will not play.
+// The token (the card's secret setting) and token_movie (the API's key of one title, which opens its player with the
+// token) go to the API and the player only: never into an answer, a link, a log line or the cache. The links carry
+// the card's ids and a file id, so a play asks the API again; the cache keeps the parsed file list (ids and names) and
+// the resolved qualities of a file, as the owner's module does, to open no new CDN session per play.
+// Not ported from the owner's module: the fallback User-Agents and the bad-client marks, the sidecar, the waits between
+// tries, the api_host/link_host/userAgent/quality/subtitles settings, the "similar" list of unmatched name hits,
+// call_opens_session (the core asks a call to play only).
+
+var API = 'https://api.apbugall.org';
+var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36';
+var PAGE_REFERER = 'https://kinogo-go.tv/';
+var PROXY_NAME = 'miragejs'; // the core relays as the calling module; alcopac would add its Go balancer's headers to "mirage"
+var TTL_LIST = 1800, TTL_MOVIES_MAX = 3 * 3600, TTL_MOVIES_MIN = 300;
+var QUALS = ['2160', '1440', '1080', '720', '480', '360'];
+var MAX_Q = 1080; // 2160p and 1440p are AV1 on this CDN, which most TVs, iPads and iPhones cannot decode
+var MAX_VOICES = 60, MAX_SEASONS = 100, MAX_EPISODES = 500, MAX_ROWS = 40, MAX_SOURCES = 20, MAX_TRACKS = 20;
+var MAX_TEXT = 200, MAX_FILELIST = 4 << 20;
+var LANG = 'ru';
+var PLAYER_HOST = /^(?:[a-z0-9-]{1,63}\.){1,3}(?:stravers|stloadi)\.live$/;
+var CDN_URL = /^https:\/\/(?:[a-z0-9-]{1,63}\.){1,4}vkvideo\.cloud\/[^\s"'<>]{1,4000}$/;
+var KEY = /^[A-Za-z0-9_-]{6,200}$/; // token_movie and the page's token as the site writes them
+
+function modID() { return (typeof manifest !== 'undefined' && manifest && manifest.id) || 'mirage'; }
+function param(inv, k) { var v = inv.query && inv.query[k]; return v === undefined || v === null ? '' : String(v).trim(); }
+function token(inv) { var v = inv.config && inv.config.token; return v === undefined || v === null ? '' : String(v).trim(); }
+function digits(s, n) { s = String(s === undefined || s === null ? '' : s); return /^\d+$/.test(s) && s.length <= (n || 9) ? s : ''; }
+function clip(s) { s = String(s === undefined || s === null ? '' : s).trim(); return s.length > MAX_TEXT ? s.slice(0, MAX_TEXT) : s; }
+function norm(s) { return util.normalizeTitle(String(s || '')); }
+function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+function serialAsked(inv) { return param(inv, 'serial') === '1'; }
+function empty(inv) { return { type: serialAsked(inv) ? 'season' : 'movie', data: [] }; }
+function refused(msg) { return { accsdb: true, msg: 'Mirage: ' + msg }; }
+function blocked(why) { console.warn('mirage: the CDN refused: ' + why); return { rch: false, error: 'blocked' }; }
+
+function link(inv, extra) {
+  var q = { title: param(inv, 'title'), original_title: param(inv, 'original_title'), year: param(inv, 'year'),
+    imdb_id: param(inv, 'imdb_id'), kinopoisk_id: param(inv, 'kinopoisk_id'), serial: param(inv, 'serial') }, p = [], k;
+  for (k in extra) q[k] = extra[k];
+  for (k in q) if (q[k] !== '' && q[k] !== undefined && q[k] !== null) p.push(k + '=' + util.urlencode(String(q[k])));
+  return inv.host + '/lite/' + modID() + '?' + p.join('&');
+}
+function joinName(t, o) { var a = []; if (t) a.push(t); if (o && o !== t) a.push(o); return a.join(' / '); }
+function shown(inv) { return clip(joinName(param(inv, 'title'), param(inv, 'original_title'))); }
+
+// ---------- Borth (the player's ZU / Zx / ZQ, as the owner ported them from its app.js) ----------
+function bitLen(n) { var c = 0; while (n > 0) { c++; n >>>= 1; } return c; }
+function ZU(s) {
+  var n = s.length; if (n <= 1) return s;
+  var z = 0; while ((1 << z) < n) z++;
+  var cnt = [], i; for (i = 0; i <= z; i++) cnt.push(0);
+  for (i = 0; i < n; i++) cnt[bitLen(i)]++;
+  var parts = [], L = 0;
+  for (var m = z; m >= 0; m--) { parts[m] = s.slice(L, L + cnt[m]); L += cnt[m]; }
+  var pos = []; for (i = 0; i <= z; i++) pos.push(0);
+  var out = [];
+  for (i = 0; i < n; i++) { var b = bitLen(i); out.push(parts[b].charAt(pos[b]++)); }
+  return out.join('');
+}
+function Zx(s) {
+  var n = s.length; if (n <= 1) return s;
+  var z = 0; while ((1 << z) < n) z++;
+  function p(v) { if (v === 0) return z; var c = 0; while (!(v & 1)) { c++; v >>= 1; } return c; }
+  var cnt = [], i; for (i = 0; i <= z; i++) cnt.push(0);
+  for (i = 0; i < n; i++) cnt[p(i)]++;
+  var parts = [], L = 0;
+  for (var m = 0; m <= z; m++) { parts[m] = s.slice(L, L + cnt[m]); L += cnt[m]; }
+  var pos = []; for (i = 0; i <= z; i++) pos.push(0);
+  var out = [];
+  for (i = 0; i < n; i++) { var b = p(i); out.push(parts[b].charAt(pos[b]++)); }
+  return out.join('');
+}
+function isPrime(h) { if (h < 2) return false; if (h % 2 === 0) return h === 2; for (var g = 3; g * g <= h; g += 2) if (h % g === 0) return false; return true; }
+function ZQ(s) {
+  var n = s.length; if (n <= 1) return s;
+  var P = Math.max(2, n + 1); while (!isPrime(P)) P++;
+  var used = [], order = [], h = 0, i;
+  for (i = 0; i < n; i++) used.push(false);
+  while (order.length < n) { h = (h + 2) % P; if (h < n && !used[h]) { order.push(h); used[h] = true; } }
+  var out = new Array(n);
+  for (i = 0; i < n; i++) out[order[i]] = s.charAt(i);
+  return out.join('');
+}
+// the player hashes its canvas and WebGL here; any value stable per User-Agent stands in (the owner's)
+function fingerprint() { return util.sha256('alcopac-mirage||' + UA); }
+function borth(viewporti) { return fingerprint() + '|' + ZQ(Zx(ZU(viewporti))); }
+
+// The body of a JS string literal ('…' or "…") as the page feeds it to JSON.parse.
+function jsUnescape(s) {
+  return String(s).replace(/\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[\s\S])/g, function (_, c) {
+    var h = c.charAt(0);
+    if (h === 'u' && c.length === 5) return String.fromCharCode(parseInt(c.slice(1), 16));
+    if (h === 'x' && c.length === 3) return String.fromCharCode(parseInt(c.slice(1), 16));
+    if (c === 'n') return '\n'; if (c === 'r') return '\r'; if (c === 't') return '\t';
+    if (c === 'b') return '\b'; if (c === 'f') return '\f'; if (c === '0') return '\0';
+    return c;
+  });
+}
+
+// ---------- the API ----------
+// the API's answer for the card: {tm, host, serial} or null. An IMDb or Kinopoisk id asks by id only, and the answer
+// must be that title's (by either id); a card without either asks by name, and takes the one hit of that name within a year.
+function lookup(inv) {
+  var tok = token(inv), imdb = param(inv, 'imdb_id'), kp = digits(param(inv, 'kinopoisk_id'));
+  if (!/^tt\d{5,10}$/.test(imdb)) imdb = '';
+  var qs = ['token=' + util.urlencode(tok)];
+  if (imdb || kp) {
+    if (imdb) qs.push('imdb=' + imdb);
+    if (kp) qs.push('kp=' + kp);
+  } else {
+    var title = param(inv, 'title') || param(inv, 'original_title');
+    if (!title) return null;
+    qs.push('name=' + util.urlencode(title.slice(0, MAX_TEXT)), 'list=' + (serialAsked(inv) ? 'serial' : 'movie'));
+  }
+  var res = http.get(API + '/?' + qs.join('&'), { headers: { 'User-Agent': UA, 'Accept': 'application/json, text/plain, */*' }, timeout: 15 });
+  if (!res.ok) { console.warn('mirage: the API answered ' + res.status); return null; }
+  var j = null;
+  try { j = JSON.parse(res.text); } catch (e) { console.warn('mirage: the API answered no JSON'); return null; }
+  if (!isObj(j)) return null;
+  if (j.status !== 'success') {
+    if (/token/i.test(String(j.error_info || ''))) return { refused: true };
+    return null; // "not movie": the API has no such title
+  }
+  var rows = isObj(j.data) ? [j.data] : Array.isArray(j.data) ? j.data.slice(0, MAX_ROWS) : [];
+  var pick = null;
+  if (imdb || kp) {
+    // a row matching either id is the card's (the API's rows often carry id_kp null), one matching both first; a row
+    // matching neither (each of its ids another title's or unknown) never is
+    var best = 0;
+    rows.forEach(function (r) {
+      if (!isObj(r)) return;
+      var n = (imdb && r.id_imdb === imdb ? 1 : 0) + (kp && String(r.id_kp) === kp ? 1 : 0);
+      if (n > best) { best = n; pick = r; }
+    });
+  } else {
+    var wants = [norm(param(inv, 'title')), norm(param(inv, 'original_title'))].filter(function (x) { return x; });
+    var year = parseInt(param(inv, 'year'), 10) || 0;
+    var hits = rows.filter(function (r) {
+      if (!isObj(r)) return false;
+      var y = parseInt(r.year, 10) || 0;
+      return (wants.indexOf(norm(r.name)) >= 0 || wants.indexOf(norm(r.original_name)) >= 0) && (!year || !y || Math.abs(y - year) <= 1);
+    });
+    if (hits.length === 1) pick = hits[0];
+  }
+  if (!pick || !KEY.test(String(pick.token_movie || ''))) return null;
+  var host = playerHost(pick);
+  if (!host) { console.warn('mirage: the API names no player host of the module'); return null; }
+  var cat = parseInt(pick.category || pick.category_id, 10) || 0;
+  return { tm: String(pick.token_movie), host: host, serial: cat === 2 || cat === 4 };
+}
+
+// the host of the API's iframe for a title, when it is one the module may reach
+function playerHost(row) {
+  var m = /^https:\/\/([a-z0-9.-]{1,253})\//i.exec(String(row.iframe || ''));
+  var h = m ? m[1].toLowerCase() : '';
+  return PLAYER_HOST.test(h) ? h : '';
+}
+
+// ---------- the player page ----------
+function pageURL(api, tok) { return 'https://' + api.host + '/?token_movie=' + util.urlencode(api.tm) + '&token=' + util.urlencode(tok); }
+
+// the player page of the API's title: {fileList, viewporti, utoken, url}, or null
+function fetchPage(inv, api) {
+  var url = pageURL(api, token(inv));
+  var res = http.get(url, { headers: { 'User-Agent': UA, 'Referer': PAGE_REFERER,
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'cross-site', 'Upgrade-Insecure-Requests': '1' }, timeout: 15 });
+  if (!res.ok || !res.text) { console.warn('mirage: the player page answered ' + res.status); return null; }
+  return parsePage(String(res.text), url);
+}
+
+// parsePage reads a player page: the fileList it passes to JSON.parse, its viewporti and the token of its userParam.
+function parsePage(html, url) {
+  var out = { url: url };
+  var m = /fileList\s*=\s*JSON\.parse\('([^\n\r]+)'\);/.exec(html) || /fileList\s*=\s*JSON\.parse\("([^\n\r]+)"\);/.exec(html);
+  if (m && m[1].length <= MAX_FILELIST) {
+    try { out.fileList = JSON.parse(jsUnescape(m[1])); } catch (e1) {
+      try { out.fileList = JSON.parse(m[1]); } catch (e2) { console.warn('mirage: the page\'s fileList does not parse'); }
+    }
+  }
+  var v = /<meta\s+name="viewporti"\s+content="([^"]{1,512})"/.exec(html);
+  if (v && /^[\x20-\x7e]+$/.test(v[1])) out.viewporti = v[1];
+  var t = /userParam\s*=\s*\{[\s\S]{0,2000}?token:\s*'([^']{1,200})'/.exec(html);
+  if (t && KEY.test(t[1])) out.utoken = t[1];
+  return out;
+}
+
+// files is a page's fileList as the module keeps it: a film's voices ({id, name, quality, uhd, active}) or a
+// series' seasons → voices → episodes → file id, and the voice the page has active; null when it lists nothing.
+function files(fl) {
+  if (!isObj(fl) || !isObj(fl.all)) return null;
+  var active = isObj(fl.active) ? fl.active : {};
+  var out = { serial: fl.type === 'serial' || !isObj(fl.all.theatrical), movie: [], seasons: {},
+    activeT: parseInt(active.id_translation, 10) || 0 };
+  if (!out.serial) {
+    var th = fl.all.theatrical, n = 0;
+    for (var vk in th) {
+      if (!own(th, vk) || n >= MAX_VOICES) continue;
+      var group = isObj(th[vk]) ? th[vk] : {}, best = null, bestRank = -1;
+      for (var qk in group) {
+        var it = group[qk];
+        if (!own(group, qk) || !isObj(it) || !digits(it.id, 12) || it.id <= 0) continue;
+        var qi = QUALS.indexOf(qualOf(it));
+        var rank = it.uhd ? 7 : qi < 0 ? 0 : QUALS.length - qi;
+        if (rank > bestRank) { best = it; bestRank = rank; }
+      }
+      if (!best) continue;
+      n++;
+      out.movie.push({ id: String(best.id), name: clip(best.translation) || 'Озвучка', quality: shownQuality(best),
+        active: String(best.id) === String(active.id) });
+    }
+    return out.movie.length ? out : null;
+  }
+  var seasons = 0;
+  for (var tk in fl.all) {
+    if (!own(fl.all, tk) || !/^t\d{1,9}$/.test(tk)) continue;
+    var node = isObj(fl.all[tk]) ? fl.all[tk] : {}, byS = isObj(node.file) ? node.file : {};
+    for (var sk in byS) {
+      var s = digits(sk, 3);
+      if (!own(byS, sk) || !s || +s <= 0 || !isObj(byS[sk])) continue;
+      if (!out.seasons[s]) { if (seasons >= MAX_SEASONS) continue; seasons++; out.seasons[s] = {}; }
+      var eps = byS[sk];
+      for (var ek in eps) {
+        var ep = eps[ek];
+        if (!own(eps, ek) || !isObj(ep) || !digits(ep.id, 12) || ep.id <= 0) continue;
+        var t = digits(ep.id_translation) || tk.slice(1), e = parseInt(ep.episode || ek, 10) || 0;
+        var voices = out.seasons[s];
+        if (!voices[t]) {
+          if (Object.keys(voices).length >= MAX_VOICES) continue;
+          voices[t] = { name: clip(ep.translation || node.name) || 'Озвучка', eps: {}, n: 0 };
+        }
+        if (e > 0 && !voices[t].eps[e] && voices[t].n < MAX_EPISODES) { voices[t].eps[e] = String(ep.id); voices[t].n++; }
+      }
+    }
+  }
+  return Object.keys(out.seasons).length ? out : null;
+}
+
+// a file's own quality as QUALS writes it ('2160' for a UHD one), or what it says when that is none of them
+function qualOf(it) { return it.uhd ? '2160' : String(it.quality || '').replace(/p$/i, ''); }
+
+// the quality a file plays in here: its own, MAX_Q at most
+function shownQuality(it) {
+  var q = qualOf(it);
+  if (QUALS.indexOf(q) < 0) return '';
+  return Math.min(+q, MAX_Q) + 'p';
+}
+
+// the parsed file list of the card's title (cached by its id, never by token_movie), or null
+function fileListOf(inv, st) {
+  var key = 'fl:' + (param(inv, 'imdb_id') || param(inv, 'kinopoisk_id') || norm(param(inv, 'title')) + ':' + param(inv, 'year')) + ':' + param(inv, 'serial');
+  var c = cache.get(key);
+  if (isObj(c)) return c;
+  var api = lookup(inv);
+  if (api && api.refused) { st.refused = true; return null; }
+  if (!api) return null;
+  var p = fetchPage(inv, api);
+  var fl = p && files(p.fileList);
+  if (!fl) return null;
+  cache.set(key, fl, TTL_LIST);
+  return fl;
+}
+
+// ---------- answers ----------
+function movieAnswer(inv, fl) {
+  var rows = fl.movie.slice().sort(function (a, b) {
+    return a.active !== b.active ? (a.active ? -1 : 1) : a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0;
+  });
+  return { type: 'movie', data: rows.map(function (v) {
+    return { method: 'call', url: link(inv, { play: v.id, vn: v.name }), translate: v.name, voice_name: v.name,
+      details: v.quality, title: shown(inv) + ' (' + v.name + ')' };
+  }) };
+}
+
+function nums(o) { return Object.keys(o).map(function (x) { return parseInt(x, 10); }).sort(function (a, b) { return a - b; }); }
+
+// the season list, or season s's episodes in the asked voice t (else the page's active one, else the first)
+function serialAnswer(inv, fl) {
+  var seasons = nums(fl.seasons);
+  var s = parseInt(param(inv, 's'), 10);
+  if (!(s > 0)) {
+    return { type: 'season', data: seasons.map(function (n) { return { method: 'link', id: n, name: 'Сезон ' + n, url: link(inv, { s: n }) }; }) };
+  }
+  var voices = fl.seasons[s] || {}, tids = nums(voices);
+  if (!tids.length) return { type: 'episode', data: [] };
+  var t = parseInt(param(inv, 't'), 10);
+  if (!voices[t]) t = voices[fl.activeT] ? fl.activeT : tids[0];
+  var cur = voices[t];
+  return { type: 'episode',
+    voice: tids.map(function (id) { return { method: 'link', name: voices[id].name, active: id === t, url: link(inv, { s: s, t: id }) }; }),
+    data: nums(cur.eps).map(function (e) {
+      return { method: 'call', url: link(inv, { s: s, t: t, e: e, play: cur.eps[e], vn: cur.name }), s: s, e: e,
+        name: 'Серия ' + e, title: shown(inv) + ' (' + e + ' серия)', voice_name: cur.name };
+    }) };
+}
+
+// ---------- play ----------
+// resolve is file id's qualities and subtitles, {sources:[{label, def, q:{1080: url}}], tracks:[{label, src}]}, from
+// /bnsi/movies of a fresh player page (fresh: not from the cache), or null; cached is set on one from the cache.
+function resolve(inv, id, fresh) {
+  var key = 'mv:' + id;
+  if (!fresh) {
+    var c = cache.get(key);
+    if (isObj(c) && Array.isArray(c.sources) && c.sources.length) { c.cached = true; return c; }
+  }
+  var api = lookup(inv);
+  var p = api && !api.refused && fetchPage(inv, api);
+  if (!p || !p.viewporti) { console.warn('mirage: no player page to play ' + id); return null; }
+  var origin = 'https://' + api.host;
+  var res = http.post(origin + '/bnsi/movies/' + id, {
+    form: { token: p.utoken || token(inv), av1: 'false', autoplay: '0', audio: '', subtitle: '' }, timeout: 15,
+    headers: { 'User-Agent': UA, 'Accept': 'application/json, text/javascript, */*; q=0.01',
+      'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest',
+      'Origin': origin, 'Referer': p.url, 'Borth': borth(p.viewporti) } });
+  var j = null;
+  if (res.ok) { try { j = JSON.parse(res.text); } catch (e) { j = null; } }
+  if (!isObj(j) || !Array.isArray(j.hlsSource) || !j.hlsSource.length) { console.warn('mirage: /bnsi/movies answered ' + res.status); return null; }
+  var out = { host: api.host, sources: [], tracks: [] };
+  j.hlsSource.slice(0, MAX_SOURCES).forEach(function (s) {
+    if (!isObj(s) || !isObj(s.quality)) return;
+    var q = {}, any = false;
+    for (var k in s.quality) {
+      var n = String(k).replace(/p$/i, ''), u = String(s.quality[k] || '').split(' or ')[0].trim();
+      if (own(s.quality, k) && QUALS.indexOf(n) >= 0 && CDN_URL.test(u)) { q[n] = u; any = true; }
+    }
+    if (any) out.sources.push({ label: clip(s.label), def: !!s['default'], q: q });
+  });
+  (Array.isArray(j.tracks) ? j.tracks : []).slice(0, MAX_TRACKS).forEach(function (t) {
+    if (isObj(t) && /^https:\/\//.test(String(t.src || ''))) out.tracks.push({ label: clip(t.label || t.language) || 'sub', src: String(t.src) });
+  });
+  if (!out.sources.length) return null;
+  var ttl = TTL_MOVIES_MAX, exp = parseInt(j.time, 10); // the links' expiry, ms since the epoch
+  if (exp > 0) ttl = Math.max(TTL_MOVIES_MIN, Math.min(TTL_MOVIES_MAX, Math.floor((exp - Date.now()) / 1000) - 1800));
+  cache.set(key, out, ttl);
+  return out;
+}
+
+// the player's headers for the CDN; the core's relay passes User-Agent, Origin and Referer and drops Accepts-Controls,
+// which the CDN does not need (the J-finish probe: both CDN hosts answered 200 without it)
+function cdnHeaders(host) {
+  var origin = 'https://' + host;
+  return { 'User-Agent': UA, 'Origin': origin, 'Referer': origin + '/', 'Accepts-Controls': fingerprint() };
+}
+
+// One small GET of the master playlist with the player's headers (the relay's, and Accepts-Controls, which it drops):
+// {ok, status, reason}, reason the CDN's X-VD (client_blocked, session_blocked, token_decrypt).
+function preflight(host, u) {
+  var res = http.get(u, { headers: cdnHeaders(host), timeout: 12, maxBytes: 65536 });
+  var reason = clip((res.headers || {})['x-vd']);
+  return { ok: res.status === 200 && /#EXTM3U/.test(String(res.text || '')), status: res.status, reason: reason };
+}
+
+// refusal tells a preflight the CDN refused (a 403, or a refusal it names in X-VD) from one it failed: a 404, 429 or
+// 5xx, no answer or a 200 that is no playlist says nothing of the client, and a fresh link may play.
+function refusal(pf) { return pf.status === 403 || /client_blocked|session_blocked|token_decrypt/.test(pf.reason); }
+
+function pickSource(r) { return r.sources.filter(function (s) { return s.def; })[0] || r.sources[0]; }
+function bestOf(src) {
+  for (var i = 0; i < QUALS.length; i++) if (+QUALS[i] <= MAX_Q && src.q[QUALS[i]]) return QUALS[i];
+  return '';
+}
+
+function playAnswer(inv) {
+  var id = digits(param(inv, 'play'), 12);
+  if (!id) return { rch: false };
+  var tried = [];
+  var r = null, src = null;
+  for (var pass = 0; pass < 2; pass++) {
+    r = resolve(inv, id, pass === 1);
+    if (!r) return { rch: false };
+    src = pickSource(r);
+    var q = bestOf(src);
+    if (!q) return { rch: false };
+    var pf = preflight(r.host, src.q[q]);
+    tried.push(pf.status + (pf.reason ? ' ' + pf.reason : ''));
+    if (pf.ok) break;
+    if (pass === 1 && !refusal(pf)) { console.warn('mirage: the CDN gave no playlist: ' + tried.join(', ')); return { rch: false }; }
+    // a client the CDN refuses (client_blocked, a plain 403) stays refused with the one User-Agent; a killed session
+    // and a cached link, which may be stale, take a fresh one
+    if (refusal(pf) && (pass === 1 || (!r.cached && !/session_blocked|token_decrypt/.test(pf.reason)))) return blocked(tried.join(', '));
+  }
+  var map = {}, first = '', hdr = cdnHeaders(r.host);
+  QUALS.forEach(function (k) {
+    if (+k > MAX_Q || !src.q[k]) return;
+    var u = proxy.urlWithHeaders(src.q[k], PROXY_NAME, hdr);
+    if (!u) return;
+    map[k + 'p'] = u;
+    if (!first) first = u;
+  });
+  if (!first) return { rch: false };
+  var s = digits(param(inv, 's'), 3), e = digits(param(inv, 'e'), 4);
+  var out = { method: 'play', url: first, quality: map, title: shown(inv) + (s && e ? ' (' + s + 'x' + e + ')' : '') };
+  var vn = clip(param(inv, 'vn'));
+  if (vn) out.voice_name = vn;
+  var subs = [];
+  r.tracks.forEach(function (t) { var u = proxy.urlWithHeaders(t.src, PROXY_NAME, hdr); if (u) subs.push({ label: t.label, url: u }); });
+  if (subs.length) out.subtitles = subs;
+  return out;
+}
+
+// ---------- entry ----------
+function answer(inv) {
+  if (!token(inv)) return refused('type the apbugall API token into the module’s card');
+  if (param(inv, 'play')) return playAnswer(inv);
+  if (inv.checksearch) {
+    var api = lookup(inv);
+    if (api && api.refused) return refused('the API refused the token in the module’s card');
+    return api ? { rch: true, type: api.serial ? 'season' : 'movie', quality: '4K' } : { rch: false };
+  }
+  var st = {}, fl = fileListOf(inv, st);
+  if (st.refused) return refused('the API refused the token in the module’s card');
+  if (!fl) return empty(inv);
+  return fl.serial ? serialAnswer(inv, fl) : movieAnswer(inv, fl);
+}
+
+function handle(inv) {
+  var out = answer(inv);
+  if (out && typeof out === 'object' && out.rch === undefined && !out.accsdb) out.voice_lang = LANG;
+  return out;
+}

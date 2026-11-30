@@ -1,0 +1,85 @@
+{
+  "id": "uafixnet",
+  "name": "Uaflix",
+  "version": "1.0.2",
+  "author": "RE-SERVED",
+  "description": "uafix.net (Uaflix) — фільми та серіали з українським озвученням. Пошук за назвою на сайті; фільми з плеєрів ashdi і zetvideo; серіали з плеєра всього серіалу або зі сторінок серій (озвучення, сезони, серії; серії «Прем'єра», що ще не вийшли, не показуються); стрими через проксі сервера.",
+  "entry": "index.js",
+  "content_types": [
+    "movie",
+    "serial"
+  ],
+  "quality": "FHD",
+  "languages": [
+    "uk"
+  ],
+  "ukrainian": true,
+  "tags": [
+    "ukrainian"
+  ],
+  "config_schema": [
+    {
+      "key": "dleCookie",
+      "label": "Cookie акаунта (DLE)",
+      "type": "secret",
+      "default": "",
+      "description": "Необов'язково: значення заголовка Cookie вашого входу на сайт (dle_user_id=…; dle_password=…), для тайтлів, які сайт ховає від гостей. Надсилається лише на сайт, ніколи на плеєри; пари name=value з іншими символами (нові рядки, коми, лапки, пробіли в значенні) відкидаються, а коли не лишається жодної, сайт читається як гість."
+    }
+  ],
+  "core": {
+    "api": 1,
+    "points": [
+      "source"
+    ],
+    "permissions": [
+      "http:uafix.net",
+      "http:www.uafix.net",
+      "http:ashdi.vip",
+      "http:*.ashdi.vip",
+      "http:sniplyo.online",
+      "http:creavio.online",
+      "http:zetvideo.net",
+      "http:*.zetvideo.net",
+      "http:moonanime.art",
+      "http:*.moonanime.art",
+      "http:hdvbua.pro",
+      "http:*.hdvbua.pro",
+      "http:tortuga.tw",
+      "http:*.tortuga.tw",
+      "cache",
+      "proxy",
+      "secrets"
+    ],
+    "license": "Apache-2.0",
+    "origin": [
+      {
+        "repo": "https://github.com/lampame/lampac-ukraine",
+        "commit": "e358de580bba3f4bca3a869e2ab3675c8ca2f80c",
+        "license": "Apache-2.0",
+        "files": [
+          "index.js"
+        ]
+      }
+    ],
+    "nav_keys": [
+      "item",
+      "s",
+      "v",
+      "ep"
+    ],
+    "replaces": [
+      "uaflix"
+    ],
+    "i18n": {
+      "uk": {
+        "name": "Uaflix"
+      },
+      "en": {
+        "name": "Uaflix"
+      },
+      "ru": {
+        "name": "Uaflix"
+      }
+    }
+  }
+}

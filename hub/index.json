@@ -1,0 +1,616 @@
+{
+  "format": 2,
+  "seq": 1,
+  "issued": "2026-11-30T10:10:56Z",
+  "expires": "2027-02-28T10:10:56Z",
+  "modules": [
+    {
+      "id": "animeonclub",
+      "version": "1.0.1",
+      "entry": "index.js",
+      "files": [
+        {
+          "path": "NOTICE",
+          "sha256": "dc24f082a51deedf23280041016d9ec956617a3b1b8232bb0330dc34397fab1d",
+          "size": 14396
+        },
+        {
+          "path": "index.js",
+          "sha256": "31a8dcc26fb80aab8b916cf6da1ab24f3818a4c6a435a34b83510873b864ddd5",
+          "size": 50153
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "578b06d89f1aaa3384675f59bc664089767de7cbe62d047102b3ab6da8afc957",
+          "size": 1647
+        }
+      ],
+      "grants": [
+        "http:animeon.club",
+        "http:ashdi.vip",
+        "http:*.ashdi.vip",
+        "http:sniplyo.online",
+        "http:creavio.online",
+        "http:zetvideo.net",
+        "http:*.zetvideo.net",
+        "http:moonanime.art",
+        "http:*.moonanime.art",
+        "http:hdvbua.pro",
+        "http:*.hdvbua.pro",
+        "http:tortuga.tw",
+        "http:*.tortuga.tw",
+        "cache",
+        "proxy"
+      ],
+      "revoked": [],
+      "published": {
+        "1.0.1": "24f94daf280f691d7bc782881e92f6ce7bc1c41c"
+      },
+      "install": "auto",
+      "owner": "ours",
+      "licence": "Apache-2.0"
+    },
+    {
+      "id": "bambooua",
+      "version": "1.0.1",
+      "entry": "index.js",
+      "files": [
+        {
+          "path": "NOTICE",
+          "sha256": "b2b7e38accc568217a515447e01ba7f852a5aae4d2f6b25581fdc9706db3c4e5",
+          "size": 14394
+        },
+        {
+          "path": "index.js",
+          "sha256": "e86ed7798bc2080259c0e83d4b71cb988403a5a30152638e4e1bfb70cc863009",
+          "size": 43257
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "9cb3b2e450e9d75c2b5a5755f8da52d738f9133ea6d142b2ef6297fefa20c35a",
+          "size": 1747
+        }
+      ],
+      "grants": [
+        "http:bambooua.com",
+        "http:*.bambooua.com",
+        "http:ashdi.vip",
+        "http:*.ashdi.vip",
+        "http:sniplyo.online",
+        "http:creavio.online",
+        "http:zetvideo.net",
+        "http:*.zetvideo.net",
+        "http:moonanime.art",
+        "http:*.moonanime.art",
+        "http:hdvbua.pro",
+        "http:*.hdvbua.pro",
+        "http:tortuga.tw",
+        "http:*.tortuga.tw",
+        "cache",
+        "proxy"
+      ],
+      "revoked": [],
+      "published": {
+        "1.0.1": "5d544b0203a420f6f99920ac0548514e4c5bd07e"
+      },
+      "install": "auto",
+      "owner": "ours",
+      "licence": "Apache-2.0"
+    },
+    {
+      "id": "eneyidatv",
+      "version": "1.0.1",
+      "entry": "index.js",
+      "files": [
+        {
+          "path": "NOTICE",
+          "sha256": "f39ac85df2e6034eff1925cd009d976aad781634d8799b489ffacab68f260955",
+          "size": 13119
+        },
+        {
+          "path": "index.js",
+          "sha256": "8d0eada500175ca3b2ccd552cf2b3c2e05a81c7478f69e8c360d79feec889d6e",
+          "size": 38506
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "1a38aae24d959e5713375b6294f69ce0cfcd49c4eee10326511b2f7b09d6b22e",
+          "size": 1374
+        }
+      ],
+      "grants": [
+        "http:eneyida.tv",
+        "http:ashdi.vip",
+        "http:*.ashdi.vip",
+        "http:sniplyo.online",
+        "http:creavio.online",
+        "http:zetvideo.net",
+        "http:*.zetvideo.net",
+        "http:moonanime.art",
+        "http:*.moonanime.art",
+        "http:hdvbua.pro",
+        "http:*.hdvbua.pro",
+        "http:tortuga.tw",
+        "http:*.tortuga.tw",
+        "cache",
+        "proxy"
+      ],
+      "revoked": [],
+      "published": {
+        "1.0.1": "f0039e72c4b0853cfb838f7969256247d03d5a5c"
+      },
+      "install": "auto",
+      "owner": "ours",
+      "licence": "LicenseRef-RE-SERVED-first-party AND Apache-2.0"
+    },
+    {
+      "id": "kinoukrtv",
+      "version": "1.0.1",
+      "entry": "index.js",
+      "files": [
+        {
+          "path": "NOTICE",
+          "sha256": "0d0d731a814a0a53f6933fb4e7eddd470fe198193beec8cb57f9c0fb10227113",
+          "size": 13215
+        },
+        {
+          "path": "index.js",
+          "sha256": "a516773f5dd2bfd9864394680821e1e9bfe58f939512c27e55dfe851e27b9974",
+          "size": 41533
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "a352d5f1b158ab1e78a66ecdad7e05ec9d032a9532cc816bf9153e66774ddcb2",
+          "size": 1430
+        }
+      ],
+      "grants": [
+        "http:kinoukr.tv",
+        "http:ashdi.vip",
+        "http:*.ashdi.vip",
+        "http:sniplyo.online",
+        "http:creavio.online",
+        "http:zetvideo.net",
+        "http:*.zetvideo.net",
+        "http:moonanime.art",
+        "http:*.moonanime.art",
+        "http:hdvbua.pro",
+        "http:*.hdvbua.pro",
+        "http:tortuga.tw",
+        "http:*.tortuga.tw",
+        "cache",
+        "proxy"
+      ],
+      "revoked": [],
+      "published": {
+        "1.0.1": "5590e5a446e2d30b7d44a385607f7bef6309e793"
+      },
+      "install": "auto",
+      "owner": "ours",
+      "licence": "LicenseRef-RE-SERVED-first-party AND Apache-2.0"
+    },
+    {
+      "id": "klonua",
+      "version": "1.0.1",
+      "entry": "index.js",
+      "files": [
+        {
+          "path": "NOTICE",
+          "sha256": "ad842cd8b3f94d75f83033b948cb9d101d6ba0433526cdfe50eef4108263f1ca",
+          "size": 13954
+        },
+        {
+          "path": "index.js",
+          "sha256": "56863b52ddc29479332703f31dc05966eb8f5defb14d3c8f6e60ab930a599beb",
+          "size": 40726
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "60610e6780bb2fddf3a48d6c5e1540dbb2a8a50b323390b46d8b4e6bf763bdcd",
+          "size": 1625
+        }
+      ],
+      "grants": [
+        "http:klonua.com",
+        "http:ashdi.vip",
+        "http:*.ashdi.vip",
+        "http:sniplyo.online",
+        "http:creavio.online",
+        "http:zetvideo.net",
+        "http:*.zetvideo.net",
+        "http:moonanime.art",
+        "http:*.moonanime.art",
+        "http:hdvbua.pro",
+        "http:*.hdvbua.pro",
+        "http:tortuga.tw",
+        "http:*.tortuga.tw",
+        "cache",
+        "proxy"
+      ],
+      "revoked": [],
+      "published": {
+        "1.0.1": "ac52e07ee58d6f978520d8199c2f6e3afda407a8"
+      },
+      "install": "auto",
+      "owner": "ours",
+      "licence": "Apache-2.0"
+    },
+    {
+      "id": "makhnowh",
+      "version": "1.0.1",
+      "entry": "index.js",
+      "files": [
+        {
+          "path": "NOTICE",
+          "sha256": "aaef2460dc4cfabfe41f3d522f430ca2b8e388d8f9bc465e6c35257b20b6c170",
+          "size": 14016
+        },
+        {
+          "path": "index.js",
+          "sha256": "f1a211cf955d335f1183c9e894ae773fbdbdcf699aff6d070b0626a3579246cb",
+          "size": 35374
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "2b4d704470f08307708e758d8882195d35497b2036e2b6c1e965fe3cf9bf9d42",
+          "size": 2862
+        }
+      ],
+      "grants": [
+        "http:wh.lme.isroot.in",
+        "http:klonua.com",
+        "http:ashdi.vip",
+        "http:*.ashdi.vip",
+        "http:sniplyo.online",
+        "http:creavio.online",
+        "http:zetvideo.net",
+        "http:*.zetvideo.net",
+        "http:moonanime.art",
+        "http:*.moonanime.art",
+        "http:hdvbua.pro",
+        "http:*.hdvbua.pro",
+        "http:tortuga.tw",
+        "http:*.tortuga.tw",
+        "cache",
+        "proxy"
+      ],
+      "revoked": [],
+      "published": {
+        "1.0.1": "9c2233093304650db9e781227c47800250e40c19"
+      },
+      "install": "auto",
+      "owner": "ours",
+      "licence": "Apache-2.0"
+    },
+    {
+      "id": "mikaime",
+      "version": "1.0.1",
+      "entry": "index.js",
+      "files": [
+        {
+          "path": "NOTICE",
+          "sha256": "e559db543f2905cd2e76b17165b2c603f38283e7c814b854834e441fa427a34f",
+          "size": 14311
+        },
+        {
+          "path": "index.js",
+          "sha256": "c3c44dd5006912d033455491fe52ac279bd6e52aefd7f73a15ad3a281a740b54",
+          "size": 50075
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "feb0328ee34bff7c4712120f4d96d2e05ca9d08661c3c573fe3b6411de63f46b",
+          "size": 1629
+        }
+      ],
+      "grants": [
+        "http:api.mikai.me",
+        "http:ashdi.vip",
+        "http:*.ashdi.vip",
+        "http:sniplyo.online",
+        "http:creavio.online",
+        "http:zetvideo.net",
+        "http:*.zetvideo.net",
+        "http:moonanime.art",
+        "http:*.moonanime.art",
+        "http:hdvbua.pro",
+        "http:*.hdvbua.pro",
+        "http:tortuga.tw",
+        "http:*.tortuga.tw",
+        "cache",
+        "proxy"
+      ],
+      "revoked": [],
+      "published": {
+        "1.0.1": "8303c6cd592991c6ccf0b8a9bd872d08e02a8161"
+      },
+      "install": "auto",
+      "owner": "ours",
+      "licence": "Apache-2.0"
+    },
+    {
+      "id": "mirage",
+      "version": "1.0.0",
+      "entry": "index.js",
+      "files": [
+        {
+          "path": "index.js",
+          "sha256": "b3295375ec896e378a96bea8fb5f68e5a2b39b5da1119bb08a81ade116d3a469",
+          "size": 23870
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "ad16b1808262ee54983eac9dd06535803e75777a0e58748bc63067aa4b93e2c4",
+          "size": 3053
+        }
+      ],
+      "grants": [
+        "http:api.apbugall.org",
+        "http:*.stravers.live",
+        "http:*.stloadi.live",
+        "http:*.vkvideo.cloud",
+        "cache",
+        "proxy",
+        "secrets"
+      ],
+      "revoked": [],
+      "published": {
+        "1.0.0": "c94e2609fb6e531e8502a1289f94df4f736bd82c"
+      },
+      "install": "auto",
+      "owner": "ours",
+      "licence": "LicenseRef-RE-SERVED-first-party"
+    },
+    {
+      "id": "rezka",
+      "version": "1.0.0",
+      "entry": "index.js",
+      "files": [
+        {
+          "path": "index.js",
+          "sha256": "8e53d29b7cf3ca09303a0496775d0cbd6c72f77bb8586f5880cc52c4baed1e00",
+          "size": 24137
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "fd14a3cac7bba625ae312bef5cf8332d34e47bc54a441ed17d25bb85ca975e45",
+          "size": 3219
+        }
+      ],
+      "grants": [
+        "http:hdrzk.org",
+        "http:standby-rezka.tv",
+        "cache",
+        "secrets"
+      ],
+      "revoked": [],
+      "published": {
+        "1.0.0": "d61844f229dc57124ed224f949130bbe5651baa2"
+      },
+      "install": "auto",
+      "owner": "ours",
+      "licence": "LicenseRef-RE-SERVED-first-party"
+    },
+    {
+      "id": "starlightdigital",
+      "version": "1.0.0",
+      "entry": "index.js",
+      "files": [
+        {
+          "path": "NOTICE",
+          "sha256": "1312318c3bace1c45b06b34503a5e67bd40751edefb1b863869c5d294088206a",
+          "size": 12248
+        },
+        {
+          "path": "index.js",
+          "sha256": "4c55a64bba27e4710073c9682d33f8503556aaf93f124864b1788c56fdb30c64",
+          "size": 10792
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "73ae700537d38fd2131311f196f69ac3c84ad816f7ba6acda250bbd9440759b2",
+          "size": 1665
+        }
+      ],
+      "grants": [
+        "http:*.starlight.digital",
+        "cache",
+        "proxy"
+      ],
+      "revoked": [],
+      "published": {
+        "1.0.0": "b0bbbdf355152b9e223334c12051b45b53b42127"
+      },
+      "install": "auto",
+      "owner": "ours",
+      "licence": "Apache-2.0"
+    },
+    {
+      "id": "uafixnet",
+      "version": "1.0.2",
+      "entry": "index.js",
+      "files": [
+        {
+          "path": "NOTICE",
+          "sha256": "b6161ba090f1ea3473435d1c9a582457633db358d656609137877b0237e13fd8",
+          "size": 14207
+        },
+        {
+          "path": "index.js",
+          "sha256": "07b049b05b3348a76b9293b3bdabfd6525f565e3c8af5887b9bb4b3a8efd0906",
+          "size": 55416
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "877a3e8c313a1a2747c52da8cce87f0fb41d02bc08ca2138de4153d0240e2b23",
+          "size": 2581
+        }
+      ],
+      "grants": [
+        "http:uafix.net",
+        "http:www.uafix.net",
+        "http:ashdi.vip",
+        "http:*.ashdi.vip",
+        "http:sniplyo.online",
+        "http:creavio.online",
+        "http:zetvideo.net",
+        "http:*.zetvideo.net",
+        "http:moonanime.art",
+        "http:*.moonanime.art",
+        "http:hdvbua.pro",
+        "http:*.hdvbua.pro",
+        "http:tortuga.tw",
+        "http:*.tortuga.tw",
+        "cache",
+        "proxy",
+        "secrets"
+      ],
+      "revoked": [],
+      "published": {
+        "1.0.2": "08f4cfdb8846a06b6d9e58ab90249c30255fe8c3"
+      },
+      "install": "auto",
+      "owner": "ours",
+      "licence": "Apache-2.0"
+    },
+    {
+      "id": "uakinobest",
+      "version": "1.0.1",
+      "entry": "index.js",
+      "files": [
+        {
+          "path": "NOTICE",
+          "sha256": "d3a807a6a42c20e16cb6cf6965a355c3159a15fb886457ecd174580051c0e113",
+          "size": 13231
+        },
+        {
+          "path": "index.js",
+          "sha256": "f29a0ae7d277ec25865af5003ea70db72900abf5be48e1764c761e69baa30b1d",
+          "size": 43292
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "4538e32bb34ee19c08f5083d0456ccb5fea6e44be3d60a17f5303e707749b164",
+          "size": 2621
+        }
+      ],
+      "grants": [
+        "http:uakino.best",
+        "http:ashdi.vip",
+        "http:*.ashdi.vip",
+        "http:sniplyo.online",
+        "http:creavio.online",
+        "http:zetvideo.net",
+        "http:*.zetvideo.net",
+        "http:moonanime.art",
+        "http:*.moonanime.art",
+        "http:hdvbua.pro",
+        "http:*.hdvbua.pro",
+        "http:tortuga.tw",
+        "http:*.tortuga.tw",
+        "cache",
+        "proxy"
+      ],
+      "revoked": [],
+      "published": {
+        "1.0.1": "fa0fe0d39641e219c0fe91be62f3dbc7ac3d1ecf"
+      },
+      "install": "auto",
+      "owner": "ours",
+      "licence": "LicenseRef-RE-SERVED-first-party AND Apache-2.0"
+    },
+    {
+      "id": "uaserialsmy",
+      "version": "1.0.1",
+      "entry": "index.js",
+      "files": [
+        {
+          "path": "NOTICE",
+          "sha256": "e73bb231b2ef916339480497cba5582cd91fe0f854aa31898fc3f95d6519ccf2",
+          "size": 13332
+        },
+        {
+          "path": "index.js",
+          "sha256": "d8f4f89b95619a13ed70fcb0c866ac72421d563b2dffe87c9364ca59a8300424",
+          "size": 43154
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "40ec5de05ac8b240bcf4377a69e8f447ee20b2b970ca4982c66a7f4c033288f8",
+          "size": 3272
+        }
+      ],
+      "grants": [
+        "http:uaserials.my",
+        "http:uaserials.fm",
+        "http:ashdi.vip",
+        "http:*.ashdi.vip",
+        "http:sniplyo.online",
+        "http:creavio.online",
+        "http:zetvideo.net",
+        "http:*.zetvideo.net",
+        "http:moonanime.art",
+        "http:*.moonanime.art",
+        "http:hdvbua.pro",
+        "http:*.hdvbua.pro",
+        "http:tortuga.tw",
+        "http:*.tortuga.tw",
+        "cache",
+        "proxy"
+      ],
+      "revoked": [],
+      "published": {
+        "1.0.1": "2a63bf47ee400e7615f2f3feed79d92b0efb4345"
+      },
+      "install": "auto",
+      "owner": "ours",
+      "licence": "LicenseRef-RE-SERVED-first-party AND Apache-2.0"
+    },
+    {
+      "id": "unimaymedia",
+      "version": "1.0.0",
+      "entry": "index.js",
+      "files": [
+        {
+          "path": "NOTICE",
+          "sha256": "948af9b178109e558069f89e37bd2e79805ae0ec880a7111ad602bb73a2e37b2",
+          "size": 12413
+        },
+        {
+          "path": "index.js",
+          "sha256": "7670a42b9180ce53ee2059fb2d0f69f6babbab62b5dfff643deee23a326df732",
+          "size": 15826
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "66e666245017f3149d85d14a38741ae719f49d4e0dc548ba0eca13187a3c8413",
+          "size": 1584
+        }
+      ],
+      "grants": [
+        "http:api.unimay.media",
+        "http:cdn.unimay.media",
+        "cache",
+        "proxy"
+      ],
+      "revoked": [],
+      "published": {
+        "1.0.0": "b1fc383ab2dff61fe7a31b42902418372c2a06dd"
+      },
+      "install": "auto",
+      "owner": "ours",
+      "licence": "Apache-2.0"
+    }
+  ],
+  "data": [
+    {
+      "name": "voicedict",
+      "version": "1.1.0",
+      "file": {
+        "path": "studios.json",
+        "sha256": "81f81e7d2fb80b46d0021cd0af943ed56a41e0ca734ec9ad03b5b7b368035ded",
+        "size": 52779
+      }
+    }
+  ]
+}

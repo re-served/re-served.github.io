@@ -1,0 +1,74 @@
+{
+  "id": "bambooua",
+  "name": "BambooUA",
+  "version": "1.0.1",
+  "author": "RE-SERVED",
+  "description": "bambooua.com — дорами, лакорни й азійське кіно українською (субтитри та озвучення). Пошук за назвою на сайті; власний плеєр сайту, потім плеєр ashdi з усіма озвученнями; сезони — окремі сторінки сайту; стрими через проксі сервера.",
+  "entry": "index.js",
+  "content_types": [
+    "movie",
+    "serial"
+  ],
+  "quality": "FHD",
+  "languages": [
+    "uk"
+  ],
+  "ukrainian": true,
+  "tags": [
+    "ukrainian"
+  ],
+  "core": {
+    "api": 1,
+    "points": [
+      "source"
+    ],
+    "permissions": [
+      "http:bambooua.com",
+      "http:*.bambooua.com",
+      "http:ashdi.vip",
+      "http:*.ashdi.vip",
+      "http:sniplyo.online",
+      "http:creavio.online",
+      "http:zetvideo.net",
+      "http:*.zetvideo.net",
+      "http:moonanime.art",
+      "http:*.moonanime.art",
+      "http:hdvbua.pro",
+      "http:*.hdvbua.pro",
+      "http:tortuga.tw",
+      "http:*.tortuga.tw",
+      "cache",
+      "proxy"
+    ],
+    "license": "Apache-2.0",
+    "origin": [
+      {
+        "repo": "https://github.com/lampame/lampac-ukraine",
+        "commit": "e358de580bba3f4bca3a869e2ab3675c8ca2f80c",
+        "license": "Apache-2.0",
+        "files": [
+          "index.js"
+        ]
+      }
+    ],
+    "nav_keys": [
+      "href",
+      "s",
+      "v"
+    ],
+    "replaces": [
+      "bamboo"
+    ],
+    "i18n": {
+      "uk": {
+        "name": "BambooUA"
+      },
+      "en": {
+        "name": "BambooUA"
+      },
+      "ru": {
+        "name": "BambooUA"
+      }
+    }
+  }
+}

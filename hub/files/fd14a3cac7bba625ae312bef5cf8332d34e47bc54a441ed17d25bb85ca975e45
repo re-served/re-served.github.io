@@ -1,0 +1,70 @@
+{
+  "id": "rezka",
+  "name": "HDRezka",
+  "version": "1.0.0",
+  "author": "RE-SERVED",
+  "description": "HDRezka — фільми та серіали. Входить на standby-rezka.tv з вашим логіном і паролем із картки модуля, щоб прочитати озвучення сторінки; пошук і стрими бере з hdrzk.org як гість, тож акаунт ніколи не отримує одноминутну заглушку «преміум». Сесія зберігається зашифрованою і ніколи не йде на інший сайт.",
+  "entry": "index.js",
+  "content_types": [
+    "movie",
+    "serial"
+  ],
+  "quality": "HD",
+  "languages": [
+    "ru",
+    "uk"
+  ],
+  "config_schema": [
+    {
+      "key": "login",
+      "label": "Логін HDRezka",
+      "type": "string",
+      "description": "Логін вашого акаунта HDRezka."
+    },
+    {
+      "key": "password",
+      "label": "Пароль HDRezka",
+      "type": "secret",
+      "description": "Пароль вашого акаунта HDRezka. Зберігається зашифрованим і ніколи не показується."
+    }
+  ],
+  "core": {
+    "api": 1,
+    "points": [
+      "source"
+    ],
+    "permissions": [
+      "http:hdrzk.org",
+      "http:standby-rezka.tv",
+      "cache",
+      "secrets"
+    ],
+    "license": "LicenseRef-RE-SERVED-first-party",
+    "i18n": {
+      "uk": {
+        "name": "HDRezka",
+        "description": "HDRezka — фільми та серіали. Входить на standby-rezka.tv з вашим логіном і паролем із картки модуля, щоб прочитати озвучення сторінки; пошук і стрими бере з hdrzk.org як гість, тож акаунт ніколи не отримує одноминутну заглушку «преміум». Сесія зберігається зашифрованою і ніколи не йде на інший сайт."
+      },
+      "en": {
+        "name": "HDRezka",
+        "description": "HDRezka — films and series. It signs in on standby-rezka.tv with the login and password from the module's card to read the page's voices; the search and the streams come from hdrzk.org as a guest, so the account never gets the one-minute premium clip. The session is kept sealed and never goes to another site."
+      },
+      "ru": {
+        "name": "HDRezka",
+        "description": "HDRezka — фильмы и сериалы. Входит на standby-rezka.tv с вашим логином и паролем из карточки модуля, чтобы прочитать озвучки страницы; поиск и стримы берёт с hdrzk.org как гость, поэтому аккаунт никогда не получает минутную заглушку «премиум». Сессия хранится зашифрованной и никогда не уходит на другой сайт."
+      }
+    },
+    "nav_keys": [
+      "href",
+      "s",
+      "t",
+      "play",
+      "rid",
+      "e",
+      "cam",
+      "ads",
+      "dir",
+      "vn"
+    ]
+  }
+}

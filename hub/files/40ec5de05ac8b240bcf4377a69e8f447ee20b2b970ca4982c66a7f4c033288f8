@@ -1,0 +1,76 @@
+{
+  "id": "uaserialsmy",
+  "name": "UASerials",
+  "version": "1.0.1",
+  "author": "RE-SERVED",
+  "description": "uaserials.my — серіали й фільми з українським озвученням. Пошук на сайті за IMDb id, потім за назвою; плеєр hdvbua з усіма озвученнями кожного сезону; коли сайт не має тайтлу — дзеркало uaserials.fm (свій сайт, плеєри hdvbua і ashdi); стрими через проксі сервера.",
+  "entry": "index.js",
+  "content_types": [
+    "movie",
+    "serial"
+  ],
+  "quality": "FHD",
+  "languages": [
+    "uk"
+  ],
+  "ukrainian": true,
+  "tags": [
+    "ukrainian"
+  ],
+  "config_schema": [
+    {
+      "key": "mirrors",
+      "label": "Дзеркала",
+      "type": "string",
+      "default": "https://uaserials.fm",
+      "description": "Сайти, яких питати, коли uaserials.my не має тайтлу, через кому; порожнє значення, off, no, none, ні або - — без дзеркал. Працюють лише хости, які дозволяє маніфест (uaserials.fm)."
+    }
+  ],
+  "core": {
+    "api": 1,
+    "points": [
+      "source"
+    ],
+    "permissions": [
+      "http:uaserials.my",
+      "http:uaserials.fm",
+      "http:ashdi.vip",
+      "http:*.ashdi.vip",
+      "http:sniplyo.online",
+      "http:creavio.online",
+      "http:zetvideo.net",
+      "http:*.zetvideo.net",
+      "http:moonanime.art",
+      "http:*.moonanime.art",
+      "http:hdvbua.pro",
+      "http:*.hdvbua.pro",
+      "http:tortuga.tw",
+      "http:*.tortuga.tw",
+      "cache",
+      "proxy"
+    ],
+    "license": "LicenseRef-RE-SERVED-first-party AND Apache-2.0",
+    "nav_keys": [
+      "href",
+      "s",
+      "t"
+    ],
+    "replaces": [
+      "uaserials"
+    ],
+    "i18n": {
+      "uk": {
+        "name": "UASerials",
+        "description": "uaserials.my — серіали й фільми з українським озвученням. Пошук на сайті за IMDb id, потім за назвою; плеєр hdvbua з усіма озвученнями кожного сезону; коли сайт не має тайтлу — дзеркало uaserials.fm (свій сайт, плеєри hdvbua і ashdi); стрими через проксі сервера."
+      },
+      "en": {
+        "name": "UASerials",
+        "description": "uaserials.my — series and films with Ukrainian dubs. A site search by IMDb id, then by title; the hdvbua player with every voice of each season; when the site lacks the title, the mirror uaserials.fm (a site of its own, hdvbua and ashdi players); streams go through the server proxy."
+      },
+      "ru": {
+        "name": "UASerials",
+        "description": "uaserials.my — сериалы и фильмы с украинской озвучкой. Поиск на сайте по IMDb id, затем по названию; плеер hdvbua со всеми озвучками каждого сезона; когда у сайта нет тайтла — зеркало uaserials.fm (свой сайт, плееры hdvbua и ashdi); стримы через прокси сервера."
+      }
+    }
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "id": "kinoukrtv",
+  "name": "KinoUkr",
+  "version": "1.0.1",
+  "author": "RE-SERVED",
+  "description": "kinoukr.tv — фільми та серіали з українським озвученням. Пошук за назвою на сайті, плеєри ashdi і tortuga (HLS) як варіанти одного тайтлу; сезони, озвучення й серії; стрими через проксі сервера.",
+  "entry": "index.js",
+  "content_types": [
+    "movie",
+    "serial"
+  ],
+  "quality": "FHD",
+  "languages": [
+    "uk"
+  ],
+  "ukrainian": true,
+  "tags": [
+    "ukrainian"
+  ],
+  "core": {
+    "api": 1,
+    "points": [
+      "source"
+    ],
+    "permissions": [
+      "http:kinoukr.tv",
+      "http:ashdi.vip",
+      "http:*.ashdi.vip",
+      "http:sniplyo.online",
+      "http:creavio.online",
+      "http:zetvideo.net",
+      "http:*.zetvideo.net",
+      "http:moonanime.art",
+      "http:*.moonanime.art",
+      "http:hdvbua.pro",
+      "http:*.hdvbua.pro",
+      "http:tortuga.tw",
+      "http:*.tortuga.tw",
+      "cache",
+      "proxy"
+    ],
+    "license": "LicenseRef-RE-SERVED-first-party AND Apache-2.0",
+    "nav_keys": [
+      "item",
+      "s",
+      "v"
+    ],
+    "replaces": [
+      "kinoukr"
+    ],
+    "i18n": {
+      "uk": {
+        "name": "KinoUkr"
+      },
+      "en": {
+        "name": "KinoUkr"
+      },
+      "ru": {
+        "name": "KinoUkr"
+      }
+    }
+  }
+}

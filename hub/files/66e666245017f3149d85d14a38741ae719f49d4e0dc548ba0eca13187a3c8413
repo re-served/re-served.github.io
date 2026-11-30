@@ -1,0 +1,70 @@
+{
+  "id": "unimaymedia",
+  "name": "Unimay",
+  "version": "1.0.0",
+  "author": "alcopac",
+  "description": "Unimay (api.unimay.media) — українські озвучення аніме командою Unimay: фільми й серіали (один реліз = один сезон). Каталог читається раз на 6 годин і зіставляється з карткою локально: назви (укр., англ., ромадзі), рік ±1, фільм чи серіал.",
+  "entry": "index.js",
+  "content_types": [
+    "movie",
+    "serial"
+  ],
+  "quality": "FHD",
+  "languages": [
+    "uk"
+  ],
+  "ukrainian": true,
+  "tags": [
+    "ukrainian",
+    "anime"
+  ],
+  "config_schema": [
+    {
+      "key": "proxyStreams",
+      "label": "Проксировать стримы",
+      "type": "bool",
+      "default": false
+    }
+  ],
+  "core": {
+    "api": 1,
+    "points": [
+      "source"
+    ],
+    "permissions": [
+      "http:api.unimay.media",
+      "http:cdn.unimay.media",
+      "cache",
+      "proxy"
+    ],
+    "license": "Apache-2.0",
+    "origin": [
+      {
+        "repo": "https://github.com/lampame/lampac-ukraine",
+        "commit": "e358de580bba3f4bca3a869e2ab3675c8ca2f80c",
+        "license": "Apache-2.0",
+        "files": [
+          "index.js"
+        ]
+      }
+    ],
+    "nav_keys": [
+      "code",
+      "s"
+    ],
+    "replaces": [
+      "unimay"
+    ],
+    "i18n": {
+      "uk": {
+        "name": "Unimay"
+      },
+      "en": {
+        "name": "Unimay"
+      },
+      "ru": {
+        "name": "Unimay"
+      }
+    }
+  }
+}

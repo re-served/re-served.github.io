@@ -1,0 +1,854 @@
+// Our own module, ported from the household owner's own UAKino module (D175, D200); see NOTICE.
+// UAKino (uakino.best): films and series with Ukrainian dubs on a DLE site, no account. The walk:
+//   the site's search (a POST form: the card's original title, then its title) → the result cards (the Ukrainian
+//   title, a deck line "Назва N сезон", the year; each season of a series is a news item of its own) → the cards of
+//   the card's title and kind → the site's playlist of a news item (/engine/ajax/playlists.php: voice tabs, and one
+//   ashdi /vod/ player per voice of a film or per episode of a season) → uaplayers (bundled below).
+// A card is the title's when its name is the card's title or original title (util.normalizeTitle); when no card of a
+// search is, the item page of the first card of each name is opened (at most MAX_PAGES) and its original title
+// (span.origintitle, "Breaking Bad 3 season" read as "Breaking Bad") must be the card's. A series takes every
+// search's cards of its name, so the seasons the site keeps as separate news items come together as one series; a
+// film's year is within one of the card's. A film's voices are resolved when it is listed (at most MAX_PLAYERS); an
+// episode is a call item, resolved when it is played. On a bot check it meets, the core answers blocked; the
+// module has no bot-check code.
+
+var SITE = 'https://uakino.best';
+var T_SITE = 10;                                   // per-request timeout (s)
+var TTL_SEARCH = 21600, TTL_ITEM = 21600, TTL_LIST = 1800, TTL_NOLIST = 600, TTL_PLAYER = 600;
+var MAX_ROWS = 40, MAX_PAGES = 3, MAX_PLAYERS = 6, MAX_ITEMS = 400, MAX_TEXT = 300, MAX_QUERY = 200;
+// The walk's time (ms), below the core's invocation timeout: searches, item pages, playlists and players together; a
+// call is not made with less than MIN_CALL_MS left (the core gives a call one second at least).
+var BUDGET_MS = 18000, MIN_CALL_MS = 1000;
+var UNNAMED = /^(?:не визначено|невідомо|unknown)$/i;
+
+function modID() { return (typeof manifest !== 'undefined' && manifest && manifest.id) || 'uakinobest'; }
+// Stored as JSON text: an object read from the shared module cache is live across parallel requests. The keys carry
+// the shape's version (CACHE_SHAPE; bump it when a kept object changes), as the cache outlives an upgrade.
+var CACHE_SHAPE = 'v1:';
+function cget(k) { var v = cache.get(CACHE_SHAPE + k); if (!v) return null; try { return JSON.parse(v); } catch (e) { return null; } }
+function cset(k, v, ttl) { try { cache.set(CACHE_SHAPE + k, JSON.stringify(v), ttl); } catch (e) {} }
+
+function text(s) {
+  return String(s || '').replace(/<[^>]*>/g, ' ')
+    .replace(/&#(\d+);/g, function (m, n) { return String.fromCharCode(parseInt(n, 10)); })
+    .replace(/&#x([0-9a-f]+);/gi, function (m, n) { return String.fromCharCode(parseInt(n, 16)); })
+    .replace(/&nbsp;/g, ' ').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
+}
+
+// A page of the site: https://uakino.best/<section>/…/<id>-<slug>.html; nothing else is opened.
+var PAGE_RE = /^https:\/\/uakino\.best\/(?:[a-z0-9_-]+\/)+(\d{1,9})-[a-z0-9_.-]+\.html$/i;
+// a link the site gives, absolute: a protocol-relative one (//ashdi.vip/vod/N, as playlists give them) on https
+function absURL(u) {
+  u = text(u);
+  if (u.indexOf('//') === 0) return 'https:' + u;
+  if (u.charAt(0) === '/') return SITE + u;
+  return u;
+}
+
+// http as the module and the player library use it: a call's timeout ends by state.until (ms), and no call is made
+// past it
+function watched(state) {
+  function call(method) {
+    return function (url, opts) {
+      var left = state.until - Date.now(), o = {}, k;
+      if (left < MIN_CALL_MS) return { ok: false, status: 0, text: '', error: 'budget' };
+      for (k in opts || {}) o[k] = opts[k];
+      o.timeout = Math.min(o.timeout || T_SITE, left / 1000);
+      var res = http[method](url, o);
+      return res;
+    };
+  }
+  return { get: call('get'), post: call('post') };
+}
+
+// built per request: the library's UA is set at the bundle's end, after this file's top level runs
+function siteHeaders() { return { 'User-Agent': uaplayers.UA, 'Referer': SITE + '/', 'Accept-Language': 'uk-UA,uk;q=0.9' }; }
+
+// the body of a 2xx answer within the library's page bound, else null
+function body(res) {
+  if (!res || res.status < 200 || res.status > 299 || typeof res.text !== 'string' || res.text.length > uaplayers.MAX_PAGE) return null;
+  return res.text;
+}
+
+// the cards of a search: [{ id, url, names, season, serial, year }] (names: the card's title, its deck line without
+// the season and each " / " part of that, normalised); [] when the page has none or did not come. News and franchise
+// pages are no titles. A miss is not kept: a page without cards may be no result page at all.
+function search(state, q) {
+  var key = 's:' + q, rows = cget(key);
+  if (rows) return rows;
+  var html;
+  try {
+    html = body(state.http.post(SITE + '/index.php?do=search', {
+      timeout: T_SITE, headers: siteHeaders(), form: { 'do': 'search', subaction: 'search', story: q }
+    }));
+  } catch (e) { html = null; }
+  if (html === null) return [];
+  rows = [];
+  var cards = html.split('<div class="movie-item short-item"');
+  for (var i = 1; i < cards.length && rows.length < MAX_ROWS; i++) {
+    var c = cards[i];
+    var a = /<a class="movie-title" href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/.exec(c);
+    var url = a ? absURL(a[1]) : '', id = PAGE_RE.exec(url);
+    if (!id || /^https:\/\/[^\/]+\/(?:news|franchise)\//i.test(url) || rows.some(function (r) { return r.id === id[1]; })) continue;
+    var deck = text((/class="deck-title">([\s\S]*?)<\/div>/.exec(c) || [])[1]);
+    var sm = /(\d+)\s*сезон/i.exec(deck) || /(\d+)\s*сезон/i.exec(text((/class="full-season">([\s\S]*?)<\/div>/.exec(c) || [])[1]));
+    var base = deck.replace(/\s*[(\[]?\s*\d+\s*сезон.*$/i, '').trim(), names = [];
+    [text(a[2]), base].concat(base.split(' / ')).forEach(function (n) { n = norm(n); if (n && names.indexOf(n) < 0) names.push(n); });
+    var serial = !!sm || /\/(?:seriesss|cartoonseries|anime-series)\//i.test(url);
+    var y = /find\/year\/(\d{4})/.exec(c);
+    rows.push({ id: id[1], url: url, names: names, season: sm ? parseInt(sm[1], 10) : (serial ? 1 : 0), serial: serial, year: y ? parseInt(y[1], 10) : 0 });
+  }
+  if (rows.length) cset(key, rows, TTL_SEARCH);
+  return rows;
+}
+
+// the original title an item page names (span.origintitle), as normalised names: the whole, and each " / " part, a
+// season word after a title part cut ("Breaking Bad 3 season" → "breaking bad", "24 season 2" → "24"); [] when the
+// page has none or did not come
+function originals(state, url) {
+  var key = 'o:' + url, c = cget(key);
+  if (c) return c;
+  var html;
+  try { html = body(state.http.get(url, { timeout: T_SITE, headers: siteHeaders() })); } catch (e) { html = null; }
+  if (html === null) return [];
+  var o = text((/<span class="origintitle"[^>]*>([\s\S]*?)<\/span>/.exec(html) || [])[1]), out = [];
+  [o].concat(o.split('/')).forEach(function (n) {
+    n = norm(n.replace(/^(.*\S)\s+\d+\s*(?:season|сезон).*$/i, '$1').replace(/^(.*\S)\s+(?:season|сезон)\s*\d+.*$/i, '$1'));
+    if (n && out.indexOf(n) < 0) out.push(n);
+  });
+  cset(key, out, TTL_ITEM);
+  return out;
+}
+
+// a news item's playlist: { voices: [{ name, items: [{ file, name, voice }] }] }, the site's voice tabs in order (the
+// items' own voice names when it shows no tabs); null when the site has none for it or it did not come. A tab's
+// episode range ("АМС (1-13)") is no part of its name: a voice is named alike in every season. Files are https.
+function playlist(state, news) {
+  var key = 'p:' + news, c = cget(key);
+  if (c) return c.none ? null : c;
+  var res;
+  try {
+    res = state.http.get(SITE + '/engine/ajax/playlists.php?news_id=' + news + '&xfield=playlist&time=' + Math.floor(Date.now() / 1000), {
+      timeout: T_SITE,
+      headers: { 'User-Agent': uaplayers.UA, 'Referer': SITE + '/', 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json, text/javascript, */*; q=0.01' }
+    });
+  } catch (e) { res = null; }
+  var raw = body(res), j = null;
+  if (raw === null) return null;
+  try { j = JSON.parse(raw); } catch (e) { j = null; }
+  var html = j && j.success && typeof j.response === 'string' ? j.response : '';
+  var tabOf = Object.create(null), voices = [], byKey = {}, m;
+  var lists = /<div class="playlists-lists">([\s\S]*?)<div class="playlists-iframe">/.exec(html);
+  var tabRE = /<li data-id="([^"]*)"[^>]*>([\s\S]*?)<\/li>/g;
+  while (lists && (m = tabRE.exec(lists[1])) !== null) {
+    if (!(m[1] in tabOf)) tabOf[m[1]] = { id: m[1], name: text(m[2]).replace(/\s*\(\d+(?:\s*-\s*\d+)?\)$/, '') };
+  }
+  var itemRE = /<li data-file="([^"]+)" data-id="([^"]*)" data-voice="([^"]*)"[^>]*>([\s\S]*?)<\/li>/g, n = 0;
+  while ((m = itemRE.exec(html)) !== null && n < MAX_ITEMS) {
+    var file = absURL(m[1]);
+    if (!uaplayers.kind(file)) continue;
+    n++;
+    var it = { file: uaplayers.ashdiURL(file), name: text(m[4]), voice: text(m[3]) };
+    var tab = tabOf[m[2]];
+    var k = tab ? 't:' + tab.id : 'v:' + it.voice;
+    if (!byKey[k]) { byKey[k] = { name: tab ? tab.name || it.voice : it.voice, items: [] }; voices.push(byKey[k]); }
+    byKey[k].items.push(it);
+  }
+  if (j && !html) cset(key, { none: true }, TTL_NOLIST);
+  if (!voices.length) {
+    if (html) cset(key, { none: true }, TTL_NOLIST);
+    return null;
+  }
+  c = { voices: voices };
+  cset(key, c, TTL_LIST);
+  return c;
+}
+
+function voiceName(v) { v = uaplayers.clean(v); return UNNAMED.test(v) ? '' : v; }
+
+// what one player page plays (a film's or an episode's), kept briefly (streams may be signed): uaplayers' resolve;
+// null when nothing, or a trailer
+function resolved(P, url) {
+  var key = 'r:' + url, c = cget(key);
+  if (c) return c;
+  var r = P.resolve(url);
+  if (!r || r.trailer) return null;
+  cset(key, r, TTL_PLAYER);
+  return r;
+}
+
+function cardOf(inv) {
+  var wants = [];
+  [qs(inv, 'title'), qs(inv, 'original_title')].forEach(function (t) { t = norm(t); if (t && wants.indexOf(t) < 0) wants.push(t); });
+  return { year: parseInt(qs(inv, 'year'), 10) || 0, serial: qs(inv, 'serial') === '1', wants: wants, original: norm(qs(inv, 'original_title')) };
+}
+
+// the cards of the card's title and kind, from every search it takes: those named as the card, else those whose item
+// page names the card's original title; and of the card's year: a film's or a first season's within one of it, a
+// later season's that or after (so two shows of one name never mix). A film's are done with the first search that
+// has them; a series' take the next search's too (the site's search may list some of its seasons for one name only).
+// [] when none.
+function find(state, inv) {
+  var card = cardOf(inv), asked = {}, keys = {}, out = [], pages = 0;
+  var fits = function (r) {
+    if (!card.year || !r.year) return true;
+    return card.serial && r.season > 1 ? r.year >= card.year - 1 : Math.abs(r.year - card.year) <= 1;
+  };
+  var mine = function (r) { return r.serial === card.serial && fits(r) && (r.names.some(function (n) { return card.wants.indexOf(n) >= 0 || keys[n]; })); };
+  var queries = [qs(inv, 'original_title'), qs(inv, 'title')];
+  for (var i = 0; i < queries.length; i++) {
+    var q = queries[i], k = norm(q);
+    if (!k || q.length > MAX_QUERY || asked[k]) continue;
+    asked[k] = true;
+    var rows = search(state, q).filter(function (r) { return r.serial === card.serial; });
+    if (!rows.some(mine) && card.original) {
+      var tried = {};
+      for (var j = 0; j < rows.length && pages < MAX_PAGES; j++) {
+        if (tried[rows[j].names[0]]) continue;
+        tried[rows[j].names[0]] = true;
+        pages++;
+        if (originals(state, rows[j].url).indexOf(card.original) >= 0) { keys[rows[j].names[0]] = true; break; }
+      }
+    }
+    rows.filter(mine).forEach(function (r) { if (!out.some(function (x) { return x.id === r.id; })) out.push(r); });
+    if (out.length && !card.serial) break;
+  }
+  if (card.serial || !card.year) return out;
+  out.sort(function (a, b) { return (a.year === card.year ? 0 : 1) - (b.year === card.year ? 0 : 1); });
+  return out;
+}
+
+// a film: a row per voice of its playlist (a player naming several voices, a row per voice), at most MAX_PLAYERS
+// players resolved; null when none plays
+function movie(state, P, inv, rows) {
+  var bn = baseName(inv), out = [], players = 0;
+  for (var i = 0; i < rows.length && !out.length; i++) {
+    var pl = playlist(state, rows[i].id);
+    (pl ? pl.voices : []).forEach(function (v) {
+      v.items.forEach(function (it) {
+        if (players >= MAX_PLAYERS) return;
+        players++;
+        var r = resolved(P, it.file), named = voiceName(v.name === it.voice || !it.voice ? v.name : v.name + ' / ' + it.voice) || voiceName(it.name);
+        (r ? r.variants : []).forEach(function (x) {
+          var name = r.variants.length > 1 && voiceName(x.voice) ? voiceName(x.voice) : named || voiceName(x.voice);
+          out.push(playRow({ title: bn + (name ? ' (' + name + ')' : ''), name: name || 'UAKino' }, x.url, x.qualities, x.subs, r.headers, name));
+        });
+      });
+    });
+  }
+  return out.length ? { type: 'movie', data: out } : null;
+}
+
+// a series: one season per season number, the first card of each (search order)
+function seasons(inv, rows) {
+  var by = {}, nums = [];
+  rows.forEach(function (r) { if (!by[r.season]) { by[r.season] = r; nums.push(r.season); } });
+  nums.sort(function (a, b) { return a - b; });
+  return {
+    type: 'season',
+    data: nums.map(function (n) { return { method: 'link', id: n, url: link(inv, { news: by[n].id, s: n }), name: 'Сезон ' + n }; })
+  };
+}
+
+// the asked news item's season: [voices, the voice asked (t, its number), else the first], or null when it has none
+function seasonOf(state, inv) {
+  var news = qs(inv, 'news');
+  if (!/^\d{1,9}$/.test(news) || !/^\d{1,3}$/.test(qs(inv, 's'))) return null;
+  var pl = playlist(state, news);
+  if (!pl) return null;
+  var t = parseInt(qs(inv, 't'), 10);
+  return { news: news, s: parseInt(qs(inv, 's'), 10), voices: pl.voices, t: t >= 0 && t < pl.voices.length ? t : 0 };
+}
+
+function episodeNumber(it, i) { return uaplayers.episodeOf(it.name) || i + 1; }
+
+// a season: its voices, the episodes of the asked one as call items (each episode is a player of its own, resolved
+// when played)
+function episodes(inv, sn) {
+  var bn = baseName(inv), cur = sn.voices[sn.t], vn = voiceName(cur.name);
+  return {
+    type: 'episode',
+    voice: sn.voices.map(function (v, i) {
+      return { name: voiceName(v.name) || 'UAKino', active: i === sn.t, url: link(inv, { news: sn.news, s: sn.s, t: i }) };
+    }),
+    data: cur.items.map(function (it, i) {
+      var e = episodeNumber(it, i), name = it.name || ('Серія ' + e);
+      return { method: 'call', url: link(inv, { news: sn.news, s: sn.s, t: sn.t, e: e, i: i }), s: sn.s, e: e, name: name,
+        title: bn + ' (' + name + ')', voice_name: vn };
+    })
+  };
+}
+
+// an episode played: its player resolved. The item is the link's index i when that item is episode e (two items may
+// carry one number, "Серія 1 (частина 1/2)"), else the first item of number e.
+function episode(P, inv, sn) {
+  var e = parseInt(qs(inv, 'e'), 10), cur = sn.voices[sn.t], i = /^\d{1,3}$/.test(qs(inv, 'i')) ? parseInt(qs(inv, 'i'), 10) : -1;
+  var it = i >= 0 && i < cur.items.length && episodeNumber(cur.items[i], i) === e ? cur.items[i]
+    : cur.items.filter(function (x, j) { return episodeNumber(x, j) === e; })[0];
+  var r = it ? resolved(P, it.file) : null;
+  if (!r) return null;
+  var name = it.name || ('Серія ' + e);
+  return playRow({ s: sn.s, e: e, title: baseName(inv) + ' (' + name + ')' }, r.url, r.qualities, r.subs, r.headers, voiceName(cur.name));
+}
+
+function handle(inv) {
+  var state = { until: Date.now() + BUDGET_MS };
+  state.http = watched(state);
+  var P = uaplayers({ http: state.http, referer: SITE + '/', timeout: T_SITE });
+  var serial = qs(inv, 'serial') === '1', r = null;
+  if (serial && qs(inv, 'news')) {
+    var sn = seasonOf(state, inv);
+    if (sn) r = qs(inv, 'e') ? episode(P, inv, sn) : episodes(inv, sn);
+  } else {
+    var rows = find(state, inv);
+    if (rows.length && inv.checksearch) return { rch: true, type: serial ? 'season' : 'movie' };
+    if (rows.length) r = serial ? seasons(inv, rows) : movie(state, P, inv, rows);
+  }
+  return litekit.answer(r);
+}
+
+// >>> lib uaplayers 1.2.1 sha256:39af9463909ba00e9e271f8ebd683cc41579e7dc694e9ca7999337a5c27ea684 — generated from modules/repo/lib/uaplayers/players.js; do not edit
+// uaplayers — the player hosts Ukrainian sites embed: ashdi (ashdi.vip and its aliases), zet (zetvideo.net), moon
+// (moonanime.art), hdvbua (hdvbua.pro) and tortuga (tortuga.tw). Copied into each consumer's index.js by
+// tools/modbundle; a fix here reaches every consumer with a regenerate. The bracket extraction and the moon cipher
+// follow LME.Shared of lampame/lampac-ukraine (Apache-2.0, see NOTICE); the rest is ours.
+//
+//   var P = uaplayers({ http: http, referer: 'https://site/', embedder: 'site.tld' });
+//   P.kind(url)     → 'ashdi'|'zet'|'moon'|'hdvbua'|'tortuga'|null (a player page URL, else null)
+//   P.resolve(url)  → { url, kind:'hls', subs:[{label,url}], qualities:[{label,height,url}], headers:{…}, relay,
+//                       trailer, voice, variants:[{voice,url,subs,qualities}] } | null  (a movie page)
+//   P.playlist(url) → [{ season, voice, title?, episodes:[{n,title,file,subs,qualities,headers}] }] | null  (a serial
+//                     page; title: an unnumbered folder's, such as 'Частина 1' in its season, or 'OVA' as season 0)
+//   uaplayers.HOSTS → the hosts a consumer's manifest must permit (http:<host>): pages and streams.
+//   uaplayers.ashdiURL(url) → an ashdi page URL with transl= cut (as a site's iframe gives it), else url as given.
+//
+// Network only through opts.http (the consumer's own http, so its permissions apply); each page is fetched once per
+// instance. referer: the embedding site's page or origin (zetvideo answers 404 without one); embedder: the site name
+// moonanime checks its ?player= against. multivoice: an ashdi /vod/ page is asked with ?multivoice and transl= cut, so
+// it lists every voice; off by default, a consumer that does not opt in asks the URL it gives. Streams carry
+// client-bound or signed tokens: relay is true for every kind.
+// headers: what each kind's streams were recorded with (uaplayers.streamHeaders).
+function uaplayers(opts) {
+  opts = opts || {};
+  var http = opts.http, ua = opts.ua || uaplayers.UA, timeout = opts.timeout || 12;
+  var pages = {};
+
+  function page(url, kind) {
+    if (Object.prototype.hasOwnProperty.call(pages, url)) return pages[url];
+    var headers = { 'User-Agent': ua }, ask = url;
+    if (opts.referer) headers.Referer = opts.referer;
+    if (kind === 'moon') {
+      headers.Accept = 'text/html,*/*';
+      headers['Accept-Language'] = uaplayers.ACCEPT_LANGUAGE;
+      if (opts.embedder && !/[?&]player=/.test(ask)) ask += (ask.indexOf('?') >= 0 ? '&' : '?') + 'player=' + encodeURIComponent(opts.embedder);
+    }
+    if (kind === 'ashdi' && opts.multivoice && /^https:\/\/[^\/?#]+\/vod\//i.test(ask)) {
+      ask = uaplayers.ashdiURL(ask);
+      if (!/[?&]multivoice(?:[=&]|$)/i.test(ask)) ask += (ask.indexOf('?') >= 0 ? '&' : '?') + 'multivoice';
+    }
+    var text = null, res;
+    try {
+      res = http.get(ask, opts.transport ? { headers: headers, timeout: timeout, transport: opts.transport } : { headers: headers, timeout: timeout });
+      if (res && res.status >= 200 && res.status < 300 && typeof res.text === 'string' && res.text.length <= uaplayers.MAX_PAGE) text = res.text;
+    } catch (e) { text = null; }
+    pages[url] = text;
+    return text;
+  }
+
+  // the player's own data: file (a URL, a quality list, a JSON tree or a voice list) and subtitle
+  function data(url) {
+    var kind = uaplayers.kind(url);
+    if (!kind) return null;
+    var html = page(url, kind);
+    if (!html) return null;
+    if (kind === 'moon') {
+      var m = uaplayers.moonFile(html);
+      return m ? { kind: kind, file: m, subtitle: '' } : null;
+    }
+    if (kind === 'tortuga') {
+      var core = html.indexOf('TortugaCore(');
+      if (core < 0) return null;
+      var block = html.slice(core);
+      var field = function (name) {
+        var re = uaplayers.tortugaFieldRE[name] ||
+          (uaplayers.tortugaFieldRE[name] = new RegExp('[{,\\s]' + name + '\\s*:\\s*"([A-Za-z0-9+/=_-]*)"'));
+        var fm = re.exec(block);
+        return fm && fm[1] ? uaplayers.tortugaDecode(fm[1]) : '';
+      };
+      var file = field('file');
+      return file ? { kind: kind, file: file, subtitle: field('subtitle') || '', fallback: field('fbu') || '' } : null;
+    }
+    var cfg = uaplayers.playerConfig(html), file = uaplayers.fieldAt(cfg, 'file', 0)[0];
+    return file ? { kind: kind, file: file, subtitle: uaplayers.fieldAt(cfg, 'subtitle', 0)[0] } : null;
+  }
+
+  function stream(file, subtitle) {
+    var qs = uaplayers.qualities(file);
+    var u = qs.length ? qs[0].url : uaplayers.firstURL(file);
+    return u ? { url: u, subs: uaplayers.subtitles(subtitle), qualities: qs } : null;
+  }
+
+  function resolve(url) {
+    var d = data(url);
+    if (!d) return null;
+    var variants = [];
+    var tree = uaplayers.parseTree(d.file);
+    if (!tree && uaplayers.looksTree(d.file)) return null;
+    if (tree) {
+      if (uaplayers.isSerial(tree)) return null;
+      tree.forEach(function (n) {
+        var s = n && typeof n.file === 'string' ? stream(n.file, n.subtitle) : null;
+        if (s) { s.voice = uaplayers.clean(n.title); variants.push(s); }
+      });
+    } else {
+      var voiced = uaplayers.voicedFiles(d.file);
+      if (voiced.length) voiced.forEach(function (v) {
+        var s = stream(v.url, d.subtitle);
+        if (s) { s.voice = v.voice; variants.push(s); }
+      });
+      else {
+        var one = stream(d.file, d.subtitle);
+        if (one) { one.voice = ''; variants.push(one); }
+      }
+    }
+    if (!variants.length) return null;
+    var first = variants[0];
+    return {
+      url: first.url, kind: 'hls', subs: first.subs, qualities: first.qualities, voice: first.voice,
+      headers: uaplayers.streamHeaders(d.kind, url, ua), relay: true,
+      trailer: /\/hls\/trailers\//.test(first.url + ' ' + (d.fallback || '')) || /[?&]tr=1(?:&|$)/.test(url),
+      variants: variants
+    };
+  }
+
+  function playlist(url) {
+    var d = data(url);
+    var tree = d ? uaplayers.parseTree(d.file) : null;
+    if (!tree || !uaplayers.isSerial(tree)) return null;
+    var out = uaplayers.normalize(tree);
+    out.forEach(function (g) { g.episodes.forEach(function (e) { e.headers = uaplayers.streamHeaders(d.kind, url, ua); }); });
+    return out.length ? out : null;
+  }
+
+  return { kind: uaplayers.kind, resolve: resolve, playlist: playlist };
+}
+
+uaplayers.VERSION = '1.2.1';
+uaplayers.UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+uaplayers.MAX_PAGE = 4 << 20;
+uaplayers.ACCEPT_LANGUAGE = 'uk-UA,uk;q=0.9,en;q=0.8';
+// pages on the apex hosts; streams on their subdomains (jk19….ashdi.vip, video.zetvideo.net, s10.hdvbua.pro, …)
+uaplayers.HOSTS = ['ashdi.vip', '*.ashdi.vip', 'sniplyo.online', 'creavio.online', 'zetvideo.net', '*.zetvideo.net',
+  'moonanime.art', '*.moonanime.art', 'hdvbua.pro', '*.hdvbua.pro', 'tortuga.tw', '*.tortuga.tw'];
+
+// the headers a kind's streams need, as recorded: zetvideo, hdvbua and tortuga streams go with the player's origin
+// as Referer, moonanime's with Accept and Accept-Language (its page refuses a request without them); ashdi needs none
+uaplayers.streamHeaders = function (kind, pageURL, ua) {
+  var h = { 'User-Agent': ua || uaplayers.UA };
+  var origin = /^https:\/\/[^\/?#]+/.exec(String(pageURL || ''));
+  if (origin && (kind === 'zet' || kind === 'hdvbua' || kind === 'tortuga')) h.Referer = origin[0] + '/';
+  if (kind === 'moon') {
+    h.Accept = '*/*';
+    h['Accept-Language'] = uaplayers.ACCEPT_LANGUAGE;
+  }
+  return h;
+};
+
+// a player page of a known host: its kind, else null
+uaplayers.kind = function (url) {
+  var m = /^https:\/\/([a-z0-9.-]+)(\/[^?#]*)?(?:[?#]|$)/i.exec(String(url || ''));
+  if (!m) return null;
+  var host = m[1].toLowerCase(), path = m[2] || '/';
+  // www. of a host HOSTS permits the subdomains of is that host's page too
+  if (host.indexOf('www.') === 0 && uaplayers.HOSTS.indexOf('*.' + host.slice(4)) >= 0) host = host.slice(4);
+  var kinds = [
+    ['ashdi', /^(?:ashdi\.vip|sniplyo\.online|creavio\.online)$/, /^\/(?:vod|serial)\/\d+\/?$/],
+    ['zet', /^zetvideo\.net$/, /^\/(?:vod|serial)\/\d+\/?$/],
+    ['moon', /^moonanime\.art$/, /^\/iframe\/[a-z0-9]+\/?$/i],
+    // an /embed/ page also as /embed/<id>/<hash> (uaserials.my and .fm embed it so)
+    ['hdvbua', /^hdvbua\.pro$/, /^\/(?:(?:vid|embd|embed)\/\d+|embed\/\d+\/[A-Za-z0-9]{1,64})\/?$/],
+    ['tortuga', /^tortuga\.tw$/, /^\/(?:vod|embed)\/\d+\/?$/]
+  ];
+  for (var i = 0; i < kinds.length; i++) if (kinds[i][1].test(host) && kinds[i][2].test(path)) return kinds[i][0];
+  return null;
+};
+
+// an ashdi page URL with transl= cut: a page asked with it lists that one voice, or none. The rest of the query is
+// kept, a fragment dropped; any other URL as given.
+uaplayers.ashdiURL = function (url) {
+  url = String(url || '');
+  if (uaplayers.kind(url) !== 'ashdi') return url;
+  var m = /^([^?#]*)(?:\?([^#]*))?/.exec(url);
+  var q = (m[2] || '').split('&').filter(function (p) { return p && !/^transl(?:=|$)/i.test(p); });
+  return m[1] + (q.length ? '?' + q.join('&') : '');
+};
+
+// ---------- Playerjs ----------
+
+// the value of a Playerjs option (file, subtitle) in a page: the string of a quoted value, JS escapes undone, or the
+// text of a bare [...] array; '' when absent. The search starts at the Playerjs config, so a "file" key inside a
+// JSON tree is never taken for the option itself.
+uaplayers.playerField = function (html, name) { return uaplayers.fieldAt(uaplayers.playerConfig(String(html || '')), name, 0)[0]; };
+
+// the Playerjs config object ({…} after "Playerjs("), so its options are never taken from another script; the whole
+// page when it has none (or it never closes)
+uaplayers.playerConfig = function (html) {
+  var at = html.indexOf('Playerjs(');
+  if (at < 0) return html;
+  var open = html.indexOf('{', at), obj = open >= 0 ? uaplayers.bracket(html, open) : null;
+  return obj || html;
+};
+
+// the patterns of fieldAt and of the TortugaCore fields, by option name, each built on its first use
+uaplayers.fieldRE = Object.create(null);
+uaplayers.tortugaFieldRE = Object.create(null);
+
+// [value, end] of the option name at or after from (-1: the Playerjs config, else the page's start); ['', from] when absent
+uaplayers.fieldAt = function (html, name, from) {
+  if (from < 0) from = Math.max(html.indexOf('Playerjs('), 0);
+  var re = uaplayers.fieldRE[name] || (uaplayers.fieldRE[name] = new RegExp('[{,\\s"\']' + name + '["\']?\\s*:\\s*', 'g'));
+  re.lastIndex = from;
+  var m = re.exec(html);
+  if (!m) return ['', from];
+  var i = m.index + m[0].length, c = html.charAt(i);
+  if (c === '[') {
+    var arr = uaplayers.bracket(html, i);
+    return arr ? [arr, i + arr.length] : ['', from];
+  }
+  if (c !== '"' && c !== "'") return ['', from];
+  var out = '';
+  for (var j = i + 1; j < html.length; j++) {
+    var ch = html.charAt(j);
+    if (ch === c) return [out, j + 1];
+    if (ch !== '\\') { out += ch; continue; }
+    var nx = html.charAt(++j);
+    if (nx === 'n') out += '\n';
+    else if (nx === 't') out += '\t';
+    else if (nx === 'r') out += '\r';
+    else if (nx === 'u' && /^[0-9a-fA-F]{4}$/.test(html.substr(j + 1, 4))) { out += String.fromCharCode(parseInt(html.substr(j + 1, 4), 16)); j += 4; }
+    else if (nx === 'x' && /^[0-9a-fA-F]{2}$/.test(html.substr(j + 1, 2))) { out += String.fromCharCode(parseInt(html.substr(j + 1, 2), 16)); j += 2; }
+    else out += nx;
+  }
+  return ['', from];
+};
+
+// the balanced [...] (or {...}) that opens at text[start], quoted strings (with escapes) skipped; null when it never
+// closes
+uaplayers.bracket = function (text, start) {
+  var open = text.charAt(start), close = open === '[' ? ']' : open === '{' ? '}' : '';
+  if (!close) return null;
+  var depth = 0, quote = '';
+  for (var i = start; i < text.length; i++) {
+    var c = text.charAt(i);
+    if (quote) {
+      if (c === '\\') i++;
+      else if (c === quote) quote = '';
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === open) depth++;
+    else if (c === close && --depth === 0) return text.slice(start, i + 1);
+  }
+  return null;
+};
+
+// a file shaped like a list of player items ("[{…"): a "[1080p]url" quality list also starts with "[", never "[{"
+uaplayers.looksTree = function (file) { return /^\s*\[\s*\{/.test(String(file || '')); };
+
+// a JSON list of player items ([{title, file|folder}]), or null (a JS literal JSON cannot read is null too)
+uaplayers.parseTree = function (file) {
+  if (!uaplayers.looksTree(file)) return null;
+  try {
+    var t = JSON.parse(file);
+    return Array.isArray(t) ? t : null;
+  } catch (e) { return null; }
+};
+
+uaplayers.isFolder = function (n) { return !!n && typeof n === 'object' && Array.isArray(n.folder); };
+uaplayers.isSerial = function (tree) { return tree.some(uaplayers.isFolder); };
+
+uaplayers.clean = function (s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); };
+
+// "1 сезон", " Сезон 2", "Season 3" → the number; 0 when the title names no season
+uaplayers.seasonOf = function (title) {
+  var t = uaplayers.clean(title);
+  var m = /(?:сезон|season|sezon)\s*(\d+)/i.exec(t) || /(\d+)\s*(?:-?й\s*)?(?:сезон|season|sezon)/i.exec(t);
+  return m ? parseInt(m[1], 10) : 0;
+};
+
+// "Серія 5", "5 серія", "Episode 12", "Ep. 3", "Сезон 2 Серія 5" → the number by the word; else the number the title
+// starts with before an episode delimiter (". ", " - ", ")": "12. Ріно 2" → 12), unless it is a year ("2024. …"); else
+// its last number ("2 частина 7", "1080p 5" → 7, 5); 0 when it has none
+uaplayers.episodeOf = function (title) {
+  var t = uaplayers.clean(title);
+  var m = /(?:серія|серия|episode|\bep\.?)\s*(\d+)/i.exec(t) || /(\d+)\s*(?:-?а\s*)?(?:серія|серия|episode)/i.exec(t);
+  if (m) return parseInt(m[1], 10);
+  m = /^(\d+)(?:\. | - |\))/.exec(t);
+  if (m && !/^(?:19|20)\d\d$/.test(m[1])) return parseInt(m[1], 10);
+  var all = t.match(/\d+/g);
+  return all ? parseInt(all[all.length - 1], 10) : 0;
+};
+
+// a player tree in either order (voice → season → episode, as ashdi and tortuga; season → voice → episode, as some
+// hdvbua pages) or without a level (voice → episode, season → episode) as one list per season and voice, seasons
+// ascending, voices in page order, episodes by number. An episode file in {Voice}url notation splits by voice. A
+// folder that is neither a season nor a voice is a list of its own with its title: in the numbered season it is under
+// ('Частина 1' of season 2), else season 0 ('OVA', 'Спецвипуски', 'Фільм' under a voice), after the numbered seasons.
+// No episode is dropped.
+uaplayers.normalize = function (tree) {
+  var groups = [], byKey = {};
+  // season: the numbered season the episode is under, 0 none (then season 1, or 0 for an extra folder's)
+  function group(season, voice, extra) {
+    var s = season || (extra ? 0 : 1), k = s + '\n' + voice + '\n' + extra;
+    if (!byKey[k]) {
+      byKey[k] = extra ? { season: s, voice: voice, title: extra, episodes: [] } : { season: s, voice: voice, episodes: [] };
+      groups.push(byKey[k]);
+    }
+    return byKey[k];
+  }
+  function episode(n, i, season, voice, extra) {
+    var title = uaplayers.clean(n.title), en = uaplayers.episodeOf(title) || i + 1;
+    var voiced = uaplayers.voicedFiles(n.file);
+    var files = voiced.length ? voiced : [{ voice: voice, url: n.file }];
+    files.forEach(function (f) {
+      var qs = uaplayers.qualities(f.url), u = qs.length ? qs[0].url : uaplayers.firstURL(f.url);
+      if (!u) return;
+      group(season, f.voice, extra).episodes.push({ n: en, title: title, file: u, subs: uaplayers.subtitles(n.subtitle), qualities: qs });
+    });
+  }
+  function walk(nodes, season, voice, extra, depth) {
+    if (depth > 3) return;
+    nodes.forEach(function (n, i) {
+      if (!n || typeof n !== 'object') return;
+      if (uaplayers.isFolder(n)) {
+        var s = uaplayers.seasonOf(n.title);
+        if (!season && !extra && s) walk(n.folder, s, voice, extra, depth + 1);
+        else if (voice === null) walk(n.folder, season, uaplayers.clean(n.title), extra, depth + 1);
+        else walk(n.folder, season, voice, extra || uaplayers.clean(n.title) || '?', depth + 1);
+        return;
+      }
+      if (typeof n.file === 'string' && n.file) episode(n, i, season, voice === null ? '' : voice, extra);
+    });
+  }
+  walk(tree, 0, null, '', 0);
+  groups.forEach(function (g) { g.episodes.sort(function (a, b) { return a.n - b.n; }); });
+  var rank = function (g) { return g.season || Infinity; };
+  return groups.map(function (g, i) { return { g: g, i: i }; })
+    .filter(function (x) { return x.g.episodes.length; })
+    .sort(function (a, b) { return rank(a.g) - rank(b.g) || a.i - b.i; })
+    .map(function (x) { return x.g; });
+};
+
+// ---------- lists ----------
+
+uaplayers.firstURL = function (s) {
+  var m = /https?:\/\/[^\s,"'\[\]{}]+/.exec(String(s || ''));
+  return m ? m[0] : '';
+};
+
+// "[1080p]url,[720p]url" → [{label, height, url}], highest first; [] for a single URL
+uaplayers.qualities = function (s) {
+  var out = [], m, re = /\[([^\]]*)\]\s*(https?:\/\/[^\s,"'\[\]{}]+)/g;
+  s = String(s || '');
+  while ((m = re.exec(s)) !== null) {
+    var label = uaplayers.clean(m[1]), h = /(\d{3,4})\s*p/i.exec(label);
+    var height = h ? parseInt(h[1], 10) : (/4k/i.test(label) ? 2160 : (/^\d{3,4}$/.test(label) ? parseInt(label, 10) : 0));
+    if (height) out.push({ label: height + 'p', height: height, url: m[2] });
+  }
+  return out.sort(function (a, b) { return b.height - a.height; });
+};
+
+// "[Українські]url,[English]url" (or one bare URL) → [{label, url}]
+uaplayers.subtitles = function (s) {
+  var out = [], m, re = /\[([^\]]*)\]\s*(https?:\/\/[^\s,"'\[\]{}]+)/g;
+  s = String(s || '');
+  while ((m = re.exec(s)) !== null) out.push({ label: uaplayers.clean(m[1]) || 'Українські', url: m[2] });
+  if (!out.length) {
+    var u = uaplayers.firstURL(s);
+    if (u && u === s.trim()) out.push({ label: 'Українські', url: u });
+  }
+  return out;
+};
+
+// "{AMC}url;{Інтер}url" → [{voice, url}]; [] when the file names no voice
+uaplayers.voicedFiles = function (s) {
+  var out = [], m, re = /\{([^{}]+)\}\s*(https?:\/\/[^\s{};,"']+)/g;
+  s = String(s || '');
+  while ((m = re.exec(s)) !== null) out.push({ voice: uaplayers.clean(m[1]), url: m[2] });
+  return out;
+};
+
+// ---------- ciphers ----------
+
+uaplayers.b64bytes = function (s) {
+  var A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  s = String(s || '').replace(/-/g, '+').replace(/_/g, '/').replace(/[^A-Za-z0-9+\/]/g, '');
+  var out = [], buf = 0, bits = 0;
+  for (var i = 0; i < s.length; i++) {
+    buf = (buf << 6) | A.indexOf(s.charAt(i));
+    bits += 6;
+    if (bits >= 8) { bits -= 8; out.push((buf >> bits) & 255); buf &= (1 << bits) - 1; }
+  }
+  return out;
+};
+
+// UTF-8 bytes → string; a broken sequence becomes U+FFFD
+uaplayers.utf8 = function (b) {
+  var out = '';
+  for (var i = 0; i < b.length;) {
+    var c = b[i], n = c < 0x80 ? 0 : c >= 0xf8 ? -1 : c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : c >= 0xc0 ? 1 : -1;
+    var cp = n > 0 ? c & (0x3f >> n) : c, ok = n >= 0 && i + n < b.length;
+    for (var j = 1; ok && j <= n; j++) {
+      if ((b[i + j] & 0xc0) !== 0x80) ok = false;
+      else cp = (cp << 6) | (b[i + j] & 0x3f);
+    }
+    if (!ok) { out += '\ufffd'; i++; continue; }
+    i += n + 1;
+    if (cp > 0xffff) { cp -= 0x10000; out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff)); }
+    else out += String.fromCharCode(cp);
+  }
+  return out;
+};
+
+// tortuga.tw: base64; byte 0 seeds the key stream, out[i] = b[i+1] ^ ((seed + 7i + 13) & 255); UTF-8 text
+uaplayers.tortugaDecode = function (s) {
+  var b = uaplayers.b64bytes(s);
+  if (b.length < 2) return '';
+  var seed = b[0], out = [];
+  for (var i = 0; i + 1 < b.length; i++) out.push(b[i + 1] ^ ((seed + 7 * i + 13) & 255));
+  return uaplayers.utf8(out);
+};
+
+// moonanime.art: an atob("…") blob of 1 state byte, a 32-byte key, then text chained by the previous cipher byte
+uaplayers.moonDecode = function (s) {
+  var b = uaplayers.b64bytes(s);
+  if (b.length < 40) return '';
+  var prev = b[0], out = '';
+  for (var i = 33; i < b.length; i++) {
+    var k = b[1 + (i - 33) % 32];
+    out += String.fromCharCode(b[i] ^ k ^ prev);
+    prev = (b[i] + k) & 255;
+  }
+  return out;
+};
+
+// the stream of a moonanime page: a plain file, or the _0xd("…") value (XOR with the script's var k) of a blob
+uaplayers.moonFile = function (html) {
+  html = String(html || '');
+  var pick = function (s) {
+    var urls = String(s || '').match(/https?:\/\/[^\s,\[\]"']+/g) || [];
+    for (var i = 0; i < urls.length; i++) if (/\.m3u8/.test(urls[i])) return urls[i];
+    return urls[0] || '';
+  };
+  var plain = /file\s*:\s*"(https?:\/\/[^"]+\.m3u8[^"]*)"/i.exec(html);
+  if (plain) return plain[1];
+  var re = /atob\("([A-Za-z0-9+\/=]{200,})"\)/g, bm;
+  while ((bm = re.exec(html)) !== null) {
+    var js = uaplayers.moonDecode(bm[1]), km = /var\s+k\s*=\s*"([^"]+)"/.exec(js);
+    if (!km) continue;
+    var fm = /(?:rawVideo\s*=|file\s*:)\s*_0xd\("([^"]+)"\)/.exec(js);
+    if (fm) {
+      var x = uaplayers.b64bytes(fm[1]), key = km[1], t = '';
+      for (var i = 0; i < x.length; i++) t += String.fromCharCode(x[i] ^ key.charCodeAt(i % key.length));
+      var u = pick(t);
+      if (u) return u;
+    }
+    var dm = /(?:rawVideo\s*=|file\s*:)\s*"(https?:[^"]+)"/.exec(js);
+    if (dm && pick(dm[1])) return pick(dm[1]);
+  }
+  return '';
+};
+// <<< lib uaplayers
+
+// >>> lib litekit 2.0.0 sha256:cf89228b0888788ecf87b8dbd9f6a17147e58613cd2240d734bc9ff8a4683b70 — generated from modules/repo/lib/litekit/kit.js; do not edit
+// litekit — the helpers the /lite source modules share: a query value, the card's name, the module's own /lite link,
+// a URL through the core's proxy, a normalised title, a playable row and a voice group's name; on litekit itself the
+// walk's plumbing: the cache, an HTML fragment's text, the watched http, a page's body and the answer's ending. Copied
+// into each consumer's index.js by tools/modbundle; a fix here reaches every consumer with a regenerate. The consumer
+// defines modID() (its manifest id): link and proxied name the module by it; a consumer of the plumbing also defines
+// CACHE_SHAPE and MIN_CALL_MS and bundles uaplayers. No state of its own; our own code.
+var litekit = {};
+
+litekit.VERSION = '2.0.0';
+
+// the query value k of the invocation, trimmed; '' when absent
+function qs(inv, k) { var v = inv.query && inv.query[k]; return (v === undefined || v === null) ? '' : String(v).trim(); }
+function norm(s) { return util.normalizeTitle(s); }
+
+// the card's name: its title, and its original title after " / " when that differs
+function baseName(inv) {
+  var t = qs(inv, 'title'), o = qs(inv, 'original_title');
+  return (o && norm(o) !== norm(t)) ? (t ? t + ' / ' + o : o) : t;
+}
+// the module's own /lite link for the card, with the query values of extra
+function link(inv, extra) {
+  var q = { title: qs(inv, 'title'), original_title: qs(inv, 'original_title'), year: qs(inv, 'year'), serial: qs(inv, 'serial') }, p = [], k;
+  for (k in extra) q[k] = extra[k];
+  for (k in q) if (q[k] !== '' && q[k] !== undefined && q[k] !== null) p.push(k + '=' + util.urlencode(String(q[k])));
+  return inv.host + '/lite/' + modID() + '?' + p.join('&');
+}
+function proxied(u, headers) { return proxy.urlWithHeaders(u, modID(), headers || {}); }
+
+// a playable row: the stream and its renditions and subtitles, all through the core's proxy
+function playRow(row, url, qualities, subs, headers, voice) {
+  row.method = 'play';
+  row.url = proxied(url, headers);
+  if (qualities && qualities.length) {
+    row.quality = {};
+    qualities.forEach(function (q) { row.quality[q.label] = proxied(q.url, headers); });
+  }
+  if (subs && subs.length) row.subtitles = subs.map(function (s) { return { label: s.label, url: proxied(s.url, headers) }; });
+  row.voice_name = voice;
+  if (!voice) row.voice_unnamed = true;
+  return row;
+}
+
+// a group's voice as offered: an unnumbered folder ('OVA', 'Фільм') carries its title
+function voiceOf(g) { return g.title ? (g.voice ? g.voice + ' · ' + g.title : g.title) : g.voice; }
+
+// The plumbing sits on litekit: an older consumer keeps a same-named function of its own, which a bundled declaration
+// would replace.
+
+// Stored as JSON text: an object read from the shared module cache is live across parallel requests. The keys carry
+// the shape's version (CACHE_SHAPE; bump it when a kept object changes), as the cache outlives an upgrade.
+litekit.cget = function (k) { var v = cache.get(CACHE_SHAPE + k); if (!v) return null; try { return JSON.parse(v); } catch (e) { return null; } };
+litekit.cset = function (k, v, ttl) { try { cache.set(CACHE_SHAPE + k, JSON.stringify(v), ttl); } catch (e) {} };
+
+// an HTML fragment as text: tags dropped, entities decoded, spaces folded, at most max characters
+litekit.text = function (s, max) {
+  return String(s || '').replace(/<[^>]*>/g, ' ')
+    .replace(/&#(\d+);/g, function (m, n) { return String.fromCharCode(parseInt(n, 10)); })
+    .replace(/&#x([0-9a-f]+);/gi, function (m, n) { return String.fromCharCode(parseInt(n, 16)); })
+    .replace(/&nbsp;/g, ' ').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim().slice(0, max);
+};
+
+// http as the module and the player library use it: a call's timeout (timeout s unless the call says) ends by
+// state.until (ms), and no call is made with less than MIN_CALL_MS left
+litekit.watched = function (state, timeout) {
+  function call(method) {
+    return function (url, opts) {
+      var left = state.until - Date.now(), o = {}, k;
+      if (left < MIN_CALL_MS) return { ok: false, status: 0, text: '', error: 'budget' };
+      for (k in opts || {}) o[k] = opts[k];
+      o.timeout = Math.min(o.timeout || timeout, left / 1000);
+      return http[method](url, o);
+    };
+  }
+  return { get: call('get'), post: call('post') };
+};
+
+// the body of a 2xx answer within uaplayers' page bound, else null
+litekit.body = function (res) {
+  if (!res || res.status < 200 || res.status > 299 || typeof res.text !== 'string' || res.text.length > uaplayers.MAX_PAGE) return null;
+  return res.text;
+};
+
+// the invocation's answer r in Ukrainian; without one, nothing found (after a bot check the core answers blocked)
+litekit.answer = function (r) {
+  if (!r) return { rch: false };
+  r.voice_lang = 'uk';
+  return r;
+};
+// <<< lib litekit
